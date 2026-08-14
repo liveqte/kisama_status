@@ -660,6 +660,32 @@
 
             const isPrivateIP = (ip) => /^(10\.|192\.168\.|127\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(ip) || ip === '0.0.0.0' || ip === '::1';
 
+            const fetchCountryCode = async (ip) => {
+                try {
+                    const primaryResponse = await fetch(`https://api.country.is/${encodeURIComponent(ip)}`);
+                    if (primaryResponse.ok) {
+                        const primaryData = await primaryResponse.json();
+                        const primaryCode = typeof primaryData.country === 'string' ? primaryData.country.trim().toUpperCase() : '';
+                        if (/^[A-Z]{2}$/.test(primaryCode)) return primaryCode;
+                    }
+                } catch (e) {
+                    console.warn(`[GeoIP] 主接口 api.country.is 查询失败，切换备用接口: ${ip}`);
+                }
+
+                try {
+                    const fallbackResponse = await fetch(`https://ipapi.co/${encodeURIComponent(ip)}/json/`);
+                    if (fallbackResponse.ok) {
+                        const fallbackData = await fallbackResponse.json();
+                        const fallbackCode = typeof fallbackData.country_code === 'string' ? fallbackData.country_code.trim().toUpperCase() : '';
+                        if (/^[A-Z]{2}$/.test(fallbackCode)) return fallbackCode;
+                    }
+                } catch (e) {
+                    console.warn(`[GeoIP] 备用接口 ipapi.co 查询失败: ${ip}`);
+                }
+
+                return 'UNKNOWN';
+            };
+
             const getBarColorClass = (usage) => {
                 if (usage < 40) return 'fill-green';  
                 if (usage < 80) return 'fill-blue';   
@@ -711,13 +737,25 @@
                         // 3秒短超时快检测，防止某个死节点挂线导致页面长时间卡顿
                         const timeoutId = setTimeout(() => controller.abort(), 3000);
                         
-                        await fetch(proxy, { method: 'GET', mode: 'no-cors', signal: controller.signal });
+                        // 🩺 【探针直发】：不再只探测中转站首页是否可触达，
+                        // 而是直接经由该中转站转发一次真实 API 请求，
+                        // 只有拿到 2xx 状态码才算真正在线，521 等错误码一律视为失联
+                        const cleanProxy = proxy.replace(/\/+$/, '');
+                        // 必须用默认 CORS 模式（去掉 no-cors）才能读到真实状态码；
+                        // no-cors 下响应是 opaque 的，521 也会被吞成“已触达”而误判在线
+                        const res = await fetch(
+                            `${cleanProxy}/kisamaproxy/https://api.cdnjs.com/libraries?limit=1`,
+                            { method: 'GET', signal: controller.signal }
+                        );
                         clearTimeout(timeoutId);
                         
-                        // 🔒【顺序拦截成功】：只要当前行代理可触达（未抛出网络异常），立刻将其据为己有并退出循环
-                        activeProxy.value = proxy.replace(/\/+$/, '');
-                        console.log('[HA Failover] 集群主备链状态更新，当前锁定首个可用主代理:', activeProxy.value);
-                        return; 
+                        if (res.status >= 200 && res.status < 300) {
+                            // 🔒【顺序拦截成功】：2xx 才算生还，立刻将其据为己有并退出循环
+                            activeProxy.value = cleanProxy;
+                            console.log('[HA Failover] 集群主备链状态更新，当前锁定首个可用主代理:', activeProxy.value);
+                            return;
+                        }
+                        console.warn(`[HA Failover] 中转站状态码非 2xx [跳过]: ${proxy} (HTTP ${res.status})`);
                     } catch (e) {
                         console.warn(`[HA Failover] 顺位中转站失联 [跳过]: ${proxy}`);
                     }
@@ -821,14 +859,10 @@
                                     node.countryCode = flagCache.get(ip);
                                 } else {
                                     node.countryCode = 'checking';
-                                    fetch(`https://api.country.is/${ip}`)
-                                        .then(r => r.json())
-                                        .then(data => {
-                                            const code = data.country || 'UNKNOWN';
-                                            node.countryCode = code;
-                                            flagCache.set(ip, code);
-                                        })
-                                        .catch(() => { node.countryCode = 'UNKNOWN'; });
+                                    fetchCountryCode(ip).then(code => {
+                                        node.countryCode = code;
+                                        flagCache.set(ip, code);
+                                    });
                                 }
                             } else { node.countryCode = 'UNKNOWN'; }
                         }
@@ -876,11 +910,13 @@
             };
 
             const formatBytes = (bytes) => {
-                if (bytes === 0 || !bytes) return '0 B';
+                const value = Number(bytes);
+                if (!Number.isFinite(value) || value <= 0) return '0 B';
+
                 const k = 1024;
-                const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-                const i = Math.floor(Math.log(bytes) / Math.log(k));
-                return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+                const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+                const i = Math.min(Math.floor(Math.log(value) / Math.log(k)), sizes.length - 1);
+                return parseFloat((value / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
             };
 
             const formatSpeed = (bytesPerSec) => {
