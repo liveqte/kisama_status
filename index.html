@@ -468,7 +468,7 @@
                         </span>
                         <span class="node-name" :title="node.name">{{ node.name }}</span>
                     </div>
-                    <span class="node-domain" :title="node.domain">{{ node.domain }}</span>
+                    <!-- <span class="node-domain" :title="node.domain">{{ node.domain }}</span> -->
                 </div>
                 <div class="status-chip" :class="node.status">
                     <span class="pulse" :class="node.status"></span>
@@ -583,7 +583,7 @@
                             </span>
                             <div style="font-weight:700; color:var(--text-dark);" :title="node.name">{{ node.name }}</div>
                         </div>
-                        <div style="font-size:0.75rem; color:var(--text-muted); margin-left: 26px;" :title="node.domain">{{ node.domain }}</div>
+                        <!-- <div style="font-size:0.75rem; color:var(--text-muted); margin-left: 26px;" :title="node.domain">{{ node.domain }}</div> -->
                     </td>
                     
                     <td><span>{{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span></td>
@@ -695,18 +695,35 @@
             // ========================================================
             // 💡 ✨【全量修复版：自适应协议补全与主备降级重写算法】
             // ========================================================
-            const buildRequestUrl = (nodeDomain, apiPath) => {
-                let cleanDomain = nodeDomain.replace(/\/+$/, '');
-                
-                // 💡 ✨【核心修复点】：协议刚性防错补全
-                // 如果资产名单里存的是纯 IP 或不带 http(s) 的裸域名，必须前置补上 http://
-                // 否则降级为直连时，浏览器会将其误判为当前大屏的“相对路径”，从而拼出怪异的重定向错误
+            // 💡 ✨【# 语法解析】：支持 xx.cc#aa.bb/prefix 形式
+            // aa.bb → x-target-host 头（网关回源路由用）；/prefix → 拼入请求路径
+            const parseNodeDomain = (nodeDomain) => {
+                const [hostPart, frag] = String(nodeDomain || '').split('#', 2);
+                let cleanDomain = hostPart.replace(/\/+$/, '');
+
+                // 协议刚性防错补全：裸域名/IP 强制前置 http://，避免被误判为相对路径
                 if (!/^https?:\/\//i.test(cleanDomain)) {
                     cleanDomain = `http://${cleanDomain}`;
                 }
-                
+
+                let prefix = '';
+                const targetHeaders = {};
+                if (frag && frag.trim()) {
+                    const f = frag.trim().replace(/^\/+|\/+$/g, '');
+                    const slash = f.indexOf('/');
+                    const tHost = slash === -1 ? f : f.slice(0, slash);
+                    const tPath = slash === -1 ? '' : f.slice(slash);
+                    if (tPath) prefix = tPath;
+                    if (tHost) targetHeaders['x-target-host'] = tHost;
+                }
+                return { cleanDomain, prefix, targetHeaders };
+            };
+
+            const buildRequestUrl = (nodeDomain, apiPath) => {
+                const { cleanDomain, prefix } = parseNodeDomain(nodeDomain);
+
                 // 合成绝对标准的直连完整绝对 URL
-                const rawFullUrl = `${cleanDomain}${apiPath}`;
+                const rawFullUrl = `${cleanDomain}${prefix}${apiPath}`;
                 
                 // 1. 如果检测到目标节点本就是 https:// 加密通道，坚决不走中转，刚性直连放行
                 if (cleanDomain.toLowerCase().startsWith('https://')) {
@@ -722,6 +739,9 @@
                 // 由于上方已经刚性补全了 http:// 协议头，此处会稳稳地返回标准的绝对直连路径，绝不污染当前域名。
                 return rawFullUrl;
             };
+
+            // 与 buildRequestUrl 配套：# 语法中解析出的回源路由头（无 # 时返回空对象）
+            const buildRequestHeaders = (nodeDomain) => parseNodeDomain(nodeDomain).targetHeaders;
 
             // 💡 ✨【核心新增：高可用顺序心跳探测器】
             // 严格按 proxylist.txt 从上到下的行顺序探测，查出第一个可访问的并当场熔断锁定
@@ -845,7 +865,7 @@
 
             const pollBaseInfo = async (node) => {
                 try {
-                    const res = await fetch(buildRequestUrl(node.domain, '/api/baseinfo'));
+                    const res = await fetch(buildRequestUrl(node.domain, '/api/baseinfo'), { headers: buildRequestHeaders(node.domain) });
                     if (res.ok) {
                         const json = await res.json();
                         if (json && typeof json === 'object' && 'arch' in json) {
@@ -874,7 +894,7 @@
 
             const pollStatus = async (node) => {
                 try {
-                    const res = await fetch(buildRequestUrl(node.domain, '/api/status'));
+                    const res = await fetch(buildRequestUrl(node.domain, '/api/status'), { headers: buildRequestHeaders(node.domain) });
                     if (res.ok) {
                         const json = await res.json();
                         if (json && typeof json === 'object' && 'cpu' in json) {
