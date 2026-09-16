@@ -719,29 +719,54 @@
                 return { cleanDomain, prefix, targetHeaders };
             };
 
-            const buildRequestUrl = (nodeDomain, apiPath) => {
+            const buildRequestUrl = (nodeDomain, apiPath, forceProxy = false) => {
                 const { cleanDomain, prefix } = parseNodeDomain(nodeDomain);
 
                 // 合成绝对标准的直连完整绝对 URL
                 const rawFullUrl = `${cleanDomain}${prefix}${apiPath}`;
-                
-                // 1. 如果检测到目标节点本就是 https:// 加密通道，坚决不走中转，刚性直连放行
+
+                // 1. 💡 ✨【中转强制令】：直连被证书失效 (ERR_CERT_AUTHORITY_INVALID) 等浏览器安全策略熔断的节点，
+                // 即便身披 https:// 也必须改走已锁定的中转链路，由中转站代为回源取数
+                if (forceProxy && activeProxy.value) {
+                    return `${activeProxy.value}/kisamaproxy/${rawFullUrl}`;
+                }
+
+                // 2. 如果检测到目标节点本就是 https:// 加密通道且直连无阻碍，坚决不走中转，刚性直连放行
                 if (cleanDomain.toLowerCase().startsWith('https://')) {
                     return rawFullUrl;
                 }
-                
-                // 2. 如果是明文 http:// 节点，且当前顺位主备链已成功锁定了可用的中转站
+
+                // 3. 如果是明文 http:// 节点，且当前顺位主备链已成功锁定了可用的中转站
                 if (activeProxy.value) {
                     return `${activeProxy.value}/kisamaproxy/${rawFullUrl}`;
                 }
-                
-                // 3. 💡 ✨【完美降级】：当中转池没有有效节点、或全部阵亡时，
+
+                // 4. 💡 ✨【完美降级】：当中转池没有有效节点、或全部阵亡时，
                 // 由于上方已经刚性补全了 http:// 协议头，此处会稳稳地返回标准的绝对直连路径，绝不污染当前域名。
                 return rawFullUrl;
             };
 
             // 与 buildRequestUrl 配套：# 语法中解析出的回源路由头（无 # 时返回空对象）
             const buildRequestHeaders = (nodeDomain) => parseNodeDomain(nodeDomain).targetHeaders;
+
+            // 💡 ✨【直连熔断名单】：记录直连被浏览器安全策略拒绝 (ERR_CERT_AUTHORITY_INVALID、CORS 拦截等) 的节点 id，
+            // 后续轮询直接改走已锁定的中转链路，避免每 30 秒重复撞墙刷证书报错
+            const directBlocked = new Set();
+
+            // 统一节点 API 请求器：直连失败时自动熔断直连，立刻经中转链路补射一枪
+            const fetchNodeApi = async (node, apiPath) => {
+                const headers = buildRequestHeaders(node.domain);
+                const viaProxy = directBlocked.has(node.id);
+                try {
+                    return await fetch(buildRequestUrl(node.domain, apiPath, viaProxy), { headers });
+                } catch (e) {
+                    // 已在走中转还失败，或中转池尚未锁定可用站点：没有第二条路可退，原样抛出
+                    if (viaProxy || !activeProxy.value) throw e;
+                    console.warn(`[Direct Link] 节点 ${node.name} 直连被浏览器拒绝，已熔断直连并改走中转链路重试`);
+                    directBlocked.add(node.id);
+                    return await fetch(buildRequestUrl(node.domain, apiPath, true), { headers });
+                }
+            };
 
             // 💡 ✨【核心新增：高可用顺序心跳探测器】
             // 严格按 proxylist.txt 从上到下的行顺序探测，查出第一个可访问的并当场熔断锁定
@@ -865,7 +890,7 @@
 
             const pollBaseInfo = async (node) => {
                 try {
-                    const res = await fetch(buildRequestUrl(node.domain, '/api/baseinfo'), { headers: buildRequestHeaders(node.domain) });
+                    const res = await fetchNodeApi(node, '/api/baseinfo');
                     if (res.ok) {
                         const json = await res.json();
                         if (json && typeof json === 'object' && 'arch' in json) {
@@ -894,7 +919,7 @@
 
             const pollStatus = async (node) => {
                 try {
-                    const res = await fetch(buildRequestUrl(node.domain, '/api/status'), { headers: buildRequestHeaders(node.domain) });
+                    const res = await fetchNodeApi(node, '/api/status');
                     if (res.ok) {
                         const json = await res.json();
                         if (json && typeof json === 'object' && 'cpu' in json) {
@@ -927,6 +952,10 @@
                 setInterval(async () => {
                     await updateActiveProxy();
                 }, 60000);
+
+                // 💡 ✨【直连复测】：每 5 分钟清空一次熔断名单，让被证书失效等安全策略拦截的节点重新尝试直连，
+                // 一旦站长中途修复了证书，即可无感恢复零中转开销的直连通道
+                setInterval(() => { directBlocked.clear(); }, 300000);
             };
 
             const formatBytes = (bytes) => {
