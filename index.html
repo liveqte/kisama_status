@@ -246,6 +246,24 @@
             border: 1px solid #fecaca !important;
         }
 
+        /* 代理版本徽标 (0.5.6 协议自适应标识) */
+        .version-chip {
+            display: inline-block;
+            font-size: 0.66rem;
+            font-weight: 700;
+            font-family: monospace;
+            color: var(--text-muted);
+            background: var(--card-sub-bg);
+            border: 1px solid var(--border);
+            padding: 1px 6px;
+            border-radius: 4px;
+            max-width: 150px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            vertical-align: middle;
+        }
+
         .pulse {
             width: 6px;
             height: 6px;
@@ -470,7 +488,7 @@
                     </div>
                     <!-- <span class="node-domain" :title="node.domain">{{ node.domain }}</span> -->
                 </div>
-                <div class="status-chip" :class="node.status">
+                <div class="status-chip" :class="node.status" :title="node.protoNote || (node.status === 'offline' ? '节点失联' : '节点在线')">
                     <span class="pulse" :class="node.status"></span>
                     {{ node.status === 'online' ? 'ON' : 'OFF' }}
                 </div>
@@ -531,6 +549,7 @@
 
             <div class="card-meta-footer">
                 <span :title="node.baseData?.os">💿 {{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span>
+                <span :title="versionTitle(node)">🧩 <span class="version-chip">{{ node.agentVersion || '—' }}</span>{{ node.auth ? ' 🔐' : '' }}</span>
                 <span>🕒 {{ node.status === 'online' && node.statusData ? formatUptime(node.statusData.uptime) : '-' }}</span>
             </div>
 
@@ -568,7 +587,7 @@
             <tbody>
                 <tr v-for="node in filteredAndSortedNodes" :key="node.id" class="node-table-row">
                     <td>
-                        <div class="status-chip" :class="node.status">
+                        <div class="status-chip" :class="node.status" :title="node.protoNote || (node.status === 'offline' ? '节点失联' : '节点在线')">
                             <span class="pulse" :class="node.status"></span>
                             {{ node.status === 'online' ? 'ON' : 'OFF' }}
                         </div>
@@ -586,7 +605,12 @@
                         <!-- <div style="font-size:0.75rem; color:var(--text-muted); margin-left: 26px;" :title="node.domain">{{ node.domain }}</div> -->
                     </td>
                     
-                    <td><span>{{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span></td>
+                    <td>
+                        <span>{{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span>
+                        <div style="margin-top: 3px;">
+                            <span class="version-chip" :title="versionTitle(node)">🧩 {{ node.agentVersion || '—' }}</span><span v-if="node.auth" style="font-size:0.7rem;">🔐</span>
+                        </div>
+                    </td>
                     <td>
                         <code style="font-family: monospace; font-size: 0.78rem; background: var(--card-sub-bg); padding: 2px 4px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.03);">
                             {{ node.status === 'online' && node.baseData ? node.baseData.arch : '-' }}
@@ -641,6 +665,325 @@
 
 </div>
 
+<script id="kisama-crypto">
+/* KisamaCrypto-START */
+/* ========================================================
+   🔐 KisamaCrypto — 0.5.6 响应加密协议客户端层 (docs/API.MD 第十/十二节)
+   --------------------------------------------------------
+   · 版本自适应解密 (§12 客户端判定规则)：
+       /api/baseinfo 恒为 ECIES（密钥分发握手）；
+       其余端点按代理版本号数字前缀判定——≥ 0.5.6 用 baseinfo 下发的 session_key
+       做 AES-256-GCM 解密，< 0.5.6 全端点 ECIES（旧版代理天然兼容）。
+   · ECIES 线上格式（与代理端 eciespy/eciesjs 完全一致）：
+       eph_pub(65B 未压缩) || nonce(16B) || tag(16B) || ciphertext，
+       密钥 = HKDF-SHA256(eph_pub || ECDH共享点65B)，salt/info 为空，输出 32B。
+   · session_key AES 容器：Base64(JSON{nonce(12B), tag, ciphertext})。
+   · 请求签名（v2 五段，agent ≥ 0.4.8）：ECDSA P-256 (WebCrypto Raw 64 字节签名)，
+       消息 = METHOD\nPATH\nSHA256_HEX(body)\nnonce\ntimestamp。
+   · 全部解密/签名能力仅在节点配置了 auth 密钥时启用；未配置节点保持匿名明文
+     链路（0.5.6 中 /api/baseinfo 与 /api/status 匿名白名单行为不变），旧版代理不受影响。
+   ======================================================== */
+(function (global) {
+    'use strict';
+
+    const subtle = (global.crypto && global.crypto.subtle) ? global.crypto.subtle : null;
+    const ensureSubtle = () => {
+        if (!subtle) throw new Error('WebCrypto 不可用 (认证加密链路需 HTTPS/localhost 安全上下文)');
+        return subtle;
+    };
+
+    /* ---------- 字节 / 编码工具 ---------- */
+    const textEncoder = new TextEncoder();
+    const textDecoder = new TextDecoder();
+
+    const bytesToHex = (bytes) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    const hexToBytes = (hex) => {
+        const clean = String(hex).trim().toLowerCase().replace(/^0x/, '');
+        if (clean.length % 2) throw new Error('hex 长度必须为偶数');
+        const out = new Uint8Array(clean.length / 2);
+        for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i * 2, 2), 16);
+        return out;
+    };
+    const bytesToBigInt = (bytes) => BigInt('0x' + bytesToHex(bytes));
+    const bigIntToBytes = (n, length) => {
+        let hex = n.toString(16);
+        if (hex.length % 2) hex = '0' + hex;
+        const raw = hexToBytes(hex);
+        if (raw.length > length) throw new Error('数值超出目标字节宽度');
+        const out = new Uint8Array(length);
+        out.set(raw, length - raw.length);
+        return out;
+    };
+    const bytesToBase64 = (bytes) => btoa(String.fromCharCode(...bytes));
+    const base64ToBytes = (b64) => {
+        const clean = String(b64).replace(/[\s]/g, '');
+        const bin = atob(clean);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    };
+    const concatBytes = (...parts) => {
+        const total = parts.reduce((s, p) => s + p.length, 0);
+        const out = new Uint8Array(total);
+        let off = 0;
+        for (const p of parts) { out.set(p, off); off += p.length; }
+        return out;
+    };
+
+    /* ---------- secp256k1 (纯 BigInt，Jacobian 坐标，仅用于 ECIES ECDH) ---------- */
+    const SECP256K1 = (() => {
+        // 曲线参数: y² = x³ + 7 (mod p)
+        const P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fn;
+        const N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
+
+        const mod = (a) => ((a % P) + P) % P;
+
+        // 扩展欧几里得求乘法逆元
+        const modInv = (a) => {
+            let [oldR, r] = [mod(a), P];
+            let [oldS, s] = [1n, 0n];
+            while (r !== 0n) {
+                const q = oldR / r;
+                [oldR, r] = [r, oldR - q * r];
+                [oldS, s] = [s, oldS - q * s];
+            }
+            return mod(oldS);
+        };
+
+        // 倍点公式 (dbl-2009-l, a=0): A=X², B=Y², C=B², D=2((X+B)²-A-C), E=3A, F=E²
+        const jDouble = (p) => {
+            if (p.z === 0n) return p;
+            const A = mod(p.x * p.x);
+            const B = mod(p.y * p.y);
+            const C = mod(B * B);
+            const D = mod(2n * mod(mod((p.x + B) * (p.x + B)) - A - C));
+            const E = mod(3n * A);
+            const F = mod(E * E);
+            const x = mod(F - 2n * D);
+            const y = mod(E * (D - x) - 8n * C);
+            const z = mod(2n * p.y * p.z);
+            return { x, y, z };
+        };
+
+        // 加点公式 (标准 Jacobian): H=U2-U1, R=S2-S1
+        const jAdd = (p1, p2) => {
+            if (p1.z === 0n) return p2;
+            if (p2.z === 0n) return p1;
+            const Z1Z1 = mod(p1.z * p1.z);
+            const Z2Z2 = mod(p2.z * p2.z);
+            const U1 = mod(p1.x * Z2Z2);
+            const U2 = mod(p2.x * Z1Z1);
+            const S1 = mod(p1.y * Z2Z2 * p2.z);
+            const S2 = mod(p2.y * Z1Z1 * p1.z);
+            if (U1 === U2) {
+                if (S1 !== S2) return { x: 0n, y: 1n, z: 0n }; // 互逆点 → 无穷远
+                return jDouble(p1);
+            }
+            const H = mod(U2 - U1);
+            const R = mod(S2 - S1);
+            const H2 = mod(H * H);
+            const H3 = mod(H2 * H);
+            const V = mod(U1 * H2);
+            const x = mod(R * R - H3 - 2n * V);
+            const y = mod(R * (V - x) - S1 * H3);
+            const z = mod(p1.z * p2.z * H);
+            return { x, y, z };
+        };
+
+        // 标量乘 (double-and-add)
+        const mul = (k, point) => {
+            let result = { x: 0n, y: 1n, z: 0n };
+            let addend = { x: point.x, y: point.y, z: 1n };
+            while (k > 0n) {
+                if (k & 1n) result = jAdd(result, addend);
+                addend = jDouble(addend);
+                k >>= 1n;
+            }
+            return result;
+        };
+
+        // Jacobian → 仿射，输出 65 字节未压缩点 (0x04 || X || Y)
+        const toUncompressedBytes = (jp) => {
+            if (jp.z === 0n) throw new Error('secp256k1: 标量乘结果为无穷远点');
+            const zInv = modInv(jp.z);
+            const zInv2 = mod(zInv * zInv);
+            const zInv3 = mod(zInv2 * zInv);
+            const x = mod(jp.x * zInv2);
+            const y = mod(jp.y * zInv3);
+            const out = new Uint8Array(65);
+            out[0] = 0x04;
+            out.set(bigIntToBytes(x, 32), 1);
+            out.set(bigIntToBytes(y, 32), 33);
+            return out;
+        };
+
+        return { P, N, mod, mul, toUncompressedBytes };
+    })();
+
+    /* ---------- ECIES: secp256k1 ECDH → HKDF-SHA256 → AES-256-GCM ---------- */
+    const ecdhSharedPoint = (privHex, ephPub) => {
+        const d = bytesToBigInt(hexToBytes(privHex));
+        if (!(d > 0n && d < SECP256K1.N)) throw new Error('ECIES 私钥非法 (需 1 ≤ d < 曲线阶)');
+        if (!(ephPub instanceof Uint8Array) || ephPub.length !== 65 || ephPub[0] !== 0x04) {
+            throw new Error('ECIES 临时公钥格式非法 (需 65 字节未压缩点)');
+        }
+        const x = bytesToBigInt(ephPub.slice(1, 33));
+        const y = bytesToBigInt(ephPub.slice(33, 65));
+        if (x >= SECP256K1.P || y >= SECP256K1.P) throw new Error('ECIES 临时公钥坐标越界');
+        // 曲线方程校验: y² ≡ x³ + 7 (mod p)
+        if (SECP256K1.mod(y * y - x * x % SECP256K1.P * x - 7n) !== 0n) {
+            throw new Error('ECIES 临时公钥未通过曲线方程校验');
+        }
+        const shared = SECP256K1.mul(d, { x, y });
+        return SECP256K1.toUncompressedBytes(shared);
+    };
+
+    const hkdfSha256 = async (ikm, length) => {
+        const s = ensureSubtle();
+        const key = await s.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+        return new Uint8Array(await s.deriveBits(
+            { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new Uint8Array(0) },
+            key, length * 8));
+    };
+
+    const aesGcmDecryptRaw = async (keyBytes, iv, cipherPlusTag) => {
+        const s = ensureSubtle();
+        const key = await s.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+        return textDecoder.decode(await s.decrypt({ name: 'AES-GCM', iv }, key, cipherPlusTag));
+    };
+
+    /**
+     * ECIES 解密 (baseinfo 握手 / 旧版全端点): eph_pub(65) || nonce(16) || tag(16) || ciphertext
+     * @param {string} eciesPrivHex 32 字节 secp256k1 私钥 hex (tempkey 的 ecies.private_key)
+     * @param {string} b64Ciphertext 响应体 Base64 密文
+     * @returns {Promise<string>} 明文 JSON 字符串
+     */
+    const eciesDecrypt = async (eciesPrivHex, b64Ciphertext) => {
+        const raw = base64ToBytes(b64Ciphertext);
+        if (raw.length < 65 + 16 + 16) throw new Error('ECIES 密文长度不足');
+        const ephPub = raw.slice(0, 65);
+        const iv = raw.slice(65, 81);
+        const tag = raw.slice(81, 97);
+        const body = raw.slice(97);
+        const shared = ecdhSharedPoint(eciesPrivHex, ephPub);
+        const key = await hkdfSha256(concatBytes(ephPub, shared), 32);
+        return await aesGcmDecryptRaw(key, iv, concatBytes(body, tag));
+    };
+
+    /**
+     * 0.5.6 session_key AES-256-GCM 解密 (§12: 版本 ≥ 0.5.6 的非 baseinfo 端点)
+     * 容器: Base64(JSON{nonce, tag, ciphertext})，nonce 每响应随机 12 字节
+     * @param {string} sessionKeyB64 baseinfo 下发的 session_key (32 字节原始密钥的 Base64)
+     * @param {string} b64Container 响应体 Base64 容器
+     * @returns {Promise<string>} 明文 JSON 字符串
+     */
+    const aesGcmDecrypt = async (sessionKeyB64, b64Container) => {
+        let payload;
+        try {
+            payload = JSON.parse(textDecoder.decode(base64ToBytes(b64Container)));
+        } catch (e) {
+            throw new Error('AES-GCM 容器解析失败 (响应并非 session_key 密文)');
+        }
+        if (!payload || !payload.nonce || !payload.tag || !payload.ciphertext) {
+            throw new Error('AES-GCM 容器缺少 nonce/tag/ciphertext 字段');
+        }
+        const key = base64ToBytes(sessionKeyB64);
+        if (key.length !== 32) throw new Error('session_key 必须 Base64 解码后为 32 字节');
+        return await aesGcmDecryptRaw(
+            key,
+            base64ToBytes(payload.nonce),
+            concatBytes(base64ToBytes(payload.ciphertext), base64ToBytes(payload.tag)));
+    };
+
+    /* ---------- ECDSA P-256 请求签名 (WebCrypto) ---------- */
+    const pemToDer = (pem) => base64ToBytes(
+        String(pem).replace(/-----BEGIN [^-]+-----/g, '')
+                   .replace(/-----END [^-]+-----/g, '')
+                   .replace(/\s+/g, ''));
+
+    // DER TLV 编码 (短型 + 长型长度)
+    const derTlv = (tag, content) => {
+        if (content.length < 128) return concatBytes(new Uint8Array([tag, content.length]), content);
+        const lenBytes = [];
+        let n = content.length;
+        while (n > 0) { lenBytes.unshift(n & 0xff); n >>= 8; }
+        return concatBytes(new Uint8Array([tag, 0x80 | lenBytes.length]), Uint8Array.from(lenBytes), content);
+    };
+
+    // SEC1 (BEGIN EC PRIVATE KEY) → PKCS#8 包装，WebCrypto 仅认 pkcs8
+    const sec1ToPkcs8 = (sec1) => {
+        const version = derTlv(0x02, new Uint8Array([0x00]));
+        const algId = hexToBytes('301306072a8648ce3d020106082a8648ce3d030107'); // SEQUENCE{OID ecPublicKey, OID prime256v1}
+        const octet = derTlv(0x04, sec1);
+        return derTlv(0x30, concatBytes(version, algId, octet));
+    };
+
+    const importP256PrivateKey = async (pem) => {
+        const s = ensureSubtle();
+        const text = String(pem || '');
+        const der = pemToDer(text);
+        const params = { name: 'ECDSA', namedCurve: 'P-256' };
+        if (/BEGIN EC PRIVATE KEY/.test(text)) {
+            return s.importKey('pkcs8', sec1ToPkcs8(der), params, false, ['sign']);
+        }
+        if (/BEGIN PRIVATE KEY/.test(text)) {
+            return s.importKey('pkcs8', der, params, false, ['sign']);
+        }
+        throw new Error('无法识别的 ECDSA 私钥 PEM 格式 (需 PKCS#8 或 SEC1)');
+    };
+
+    /**
+     * 构造认证请求头 (v2 五段签名): X-Nonce / X-Timestamp / X-Auth-Token
+     * @param {string} method HTTP 方法 (大写)
+     * @param {string} path 代理端收到的请求路径 (不含 query)
+     * @param {string} ecdsaPem ECDSA P-256 私钥 PEM (静态密钥或 tempkey 的 ecdsa.private_key)
+     * @param {Uint8Array} [bodyBytes] 请求体 (GET 缺省为空 → sha256(""))
+     */
+    const signRequestHeaders = async (method, path, ecdsaPem, bodyBytes) => {
+        const s = ensureSubtle();
+        const nonceBytes = new Uint8Array(16);
+        global.crypto.getRandomValues(nonceBytes);
+        const nonce = bytesToBase64(nonceBytes);
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const body = bodyBytes || new Uint8Array(0);
+        const bodyHash = bytesToHex(new Uint8Array(await s.digest('SHA-256', body)));
+        const message = textEncoder.encode(
+            `${String(method).toUpperCase()}\n${path}\n${bodyHash}\n${nonce}\n${timestamp}`);
+        const key = await importP256PrivateKey(ecdsaPem);
+        // WebCrypto ECDSA 输出即 Raw 64 字节 (r||s)，代理端 sigdecode_string 直接收编
+        const sig = new Uint8Array(await s.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, message));
+        return { 'X-Nonce': nonce, 'X-Timestamp': timestamp, 'X-Auth-Token': bytesToBase64(sig) };
+    };
+
+    /* ---------- 版本判定 (§12 客户端判定规则 #1) ---------- */
+    // "0.5.6-python" → [0,5,6]；语言/形态后缀不影响比较；解析失败返回 null
+    const parseVersionTriplet = (version) => {
+        const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(version || ''));
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    };
+
+    // 代理版本号数字前缀 ≥ 0.5.6 → 非 baseinfo 端点为 session_key AES-256-GCM
+    const versionSupportsAesResponse = (version) => {
+        const t = parseVersionTriplet(version);
+        if (!t) return false;
+        for (let i = 0; i < 3; i++) {
+            if (t[i] !== [0, 5, 6][i]) return t[i] > [0, 5, 6][i];
+        }
+        return true;
+    };
+
+    const KisamaCrypto = {
+        hasSubtle: !!subtle,
+        eciesDecrypt, aesGcmDecrypt, signRequestHeaders,
+        parseVersionTriplet, versionSupportsAesResponse
+    };
+
+    global.KisamaCrypto = KisamaCrypto;
+    if (typeof module !== 'undefined' && module.exports) module.exports = KisamaCrypto;
+})(typeof window !== 'undefined' ? window : globalThis);
+/* KisamaCrypto-END */
+</script>
+
 <script>
     const { createApp, ref, computed, watch, onMounted } = Vue;
 
@@ -655,8 +998,32 @@
             const nodes = ref([]);
             const proxyPool = ref([]);
             // 💡 ✨【状态机重塑】：定义全局唯一锁定的高可用代理节点变量
-            const activeProxy = ref(''); 
+            const activeProxy = ref('');
             const flagCache = new Map();
+
+            // 💡 ✨【有限并发调度】：检测请求不再一次性全量齐发，而是限定同时在途数量，
+            // 每完成一个立刻从队列补位下一个，轮流推进直到覆盖所有目标
+            const NODE_POLL_CONCURRENCY = 5;    // 节点 API（/api/status、/api/baseinfo）共享的并发上限
+            const GEOIP_CONCURRENCY = 2;        // 第三方 GeoIP 接口并发上限（对方接口有限流）
+            const NODE_REQUEST_TIMEOUT = 10000; // 单个节点请求超时(ms)，防止挂死请求长期占住并发名额
+
+            const createLimitedScheduler = (limit) => {
+                const queue = [];
+                let active = 0;
+                const pump = () => {
+                    while (active < limit && queue.length) {
+                        active++;
+                        queue.shift()().catch(() => {}).finally(() => { active--; pump(); });
+                    }
+                };
+                return (task) => new Promise(resolve => {
+                    queue.push(() => task().then(resolve, resolve));
+                    pump();
+                });
+            };
+
+            const nodeLimiter = createLimitedScheduler(NODE_POLL_CONCURRENCY);
+            const geoLimiter = createLimitedScheduler(GEOIP_CONCURRENCY);
 
             const isPrivateIP = (ip) => /^(10\.|192\.168\.|127\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(ip) || ip === '0.0.0.0' || ip === '::1';
 
@@ -719,11 +1086,22 @@
                 return { cleanDomain, prefix, targetHeaders };
             };
 
+            // 反代节点判定：域名带 `#目标主机` 语法（即需要 x-target-host 回源路由头）
+            // 说明该站点本身就挂在反向代理后面，网关按此头分发回源
+            const isReverseProxied = (nodeDomain) => Object.keys(parseNodeDomain(nodeDomain).targetHeaders).length > 0;
+
             const buildRequestUrl = (nodeDomain, apiPath, forceProxy = false) => {
                 const { cleanDomain, prefix } = parseNodeDomain(nodeDomain);
 
                 // 合成绝对标准的直连完整绝对 URL
                 const rawFullUrl = `${cleanDomain}${prefix}${apiPath}`;
+
+                // 0. 🔒【反代节点刚性直连】：带 # 路由头的站点本身就在反代后面，
+                // 套中转只会多一跳拖慢速度，且中转站的 Access-Control-Allow-Headers
+                // 不放行 x-target-host（实测预检直接被拦死），故一律直连、永不走中转。
+                if (isReverseProxied(nodeDomain)) {
+                    return rawFullUrl;
+                }
 
                 // 1. 💡 ✨【中转强制令】：直连被证书失效 (ERR_CERT_AUTHORITY_INVALID) 等浏览器安全策略熔断的节点，
                 // 即便身披 https:// 也必须改走已锁定的中转链路，由中转站代为回源取数
@@ -741,74 +1119,159 @@
                     return `${activeProxy.value}/kisamaproxy/${rawFullUrl}`;
                 }
 
-                // 4. 💡 ✨【完美降级】：当中转池没有有效节点、或全部阵亡时，
-                // 由于上方已经刚性补全了 http:// 协议头，此处会稳稳地返回标准的绝对直连路径，绝不污染当前域名。
+                // 4. ⛔【明文刚性拦截】：大屏自身跑在 HTTPS 下时，绝不下发 http:// 直连请求。
+                // 这类请求必被 Chrome 以 Mixed Content 拦死（只会刷报错、拿不到数据），
+                // 且一旦放行浏览器就有把站点判为混合内容降级的风险。
+                // 中转池全线失联时，明文节点只能报错等待中转恢复，不得越过混合内容防线直连。
+                if (/^http:\/\//i.test(rawFullUrl) && location.protocol === 'https:') {
+                    throw new Error('中转池暂无可用站点：明文(http://)节点在 HTTPS 页面禁止直连，等待中转链路恢复后自动重连');
+                }
+
+                // 5. 💡 ✨【完美降级】：页面本身非 HTTPS（如本地 file:// 或 http 部署）时不存在混合内容问题，
+                // 上方已刚性补全 http:// 协议头，此处返回标准的绝对直连路径，绝不污染当前域名。
                 return rawFullUrl;
             };
 
             // 与 buildRequestUrl 配套：# 语法中解析出的回源路由头（无 # 时返回空对象）
             const buildRequestHeaders = (nodeDomain) => parseNodeDomain(nodeDomain).targetHeaders;
 
-            // 💡 ✨【直连熔断名单】：记录直连被浏览器安全策略拒绝 (ERR_CERT_AUTHORITY_INVALID、CORS 拦截等) 的节点 id，
-            // 后续轮询直接改走已锁定的中转链路，避免每 30 秒重复撞墙刷证书报错
-            const directBlocked = new Set();
+            // 💡 ✨【直连熔断名单（持久化）】：记录直连被浏览器拒绝 (证书自签名/过期 ERR_CERT_AUTHORITY_INVALID、
+            // CORS 拦截、节点宕机) 的节点 id 及熔断时刻。浏览器 JS 无法预读别站点的证书，
+            // 只能「直连失败一次即记住」；记住后本会话及后续刷新都直接走中转，不再反复撞坏证书刷报错。
+            // 每条熔断满 DIRECT_BLOCK_TTL 后自动失效，让站长修好证书的节点重新获得一次直连复测机会。
+            const DIRECT_BLOCK_TTL = 6 * 60 * 60 * 1000;
+            const DIRECT_BLOCK_KEY = 'kisama_direct_blocked';
 
-            // 统一节点 API 请求器：直连失败时自动熔断直连，立刻经中转链路补射一枪
-            const fetchNodeApi = async (node, apiPath) => {
-                const headers = buildRequestHeaders(node.domain);
-                const viaProxy = directBlocked.has(node.id);
+            const persistDirectBlocked = () => {
                 try {
-                    return await fetch(buildRequestUrl(node.domain, apiPath, viaProxy), { headers });
+                    localStorage.setItem(DIRECT_BLOCK_KEY, JSON.stringify(Object.fromEntries(directBlocked)));
+                } catch (e) { /* 隐私模式等写入受阻时退回纯内存名单 */ }
+            };
+
+            const loadDirectBlocked = () => {
+                const map = new Map();
+                try {
+                    const saved = JSON.parse(localStorage.getItem(DIRECT_BLOCK_KEY) || '{}');
+                    const now = Date.now();
+                    Object.entries(saved).forEach(([id, ts]) => {
+                        if (typeof ts === 'number' && now - ts < DIRECT_BLOCK_TTL) map.set(id, ts);
+                    });
+                } catch (e) { /* 名单损坏则视为空，重新试探直连 */ }
+                return map;
+            };
+
+            const directBlocked = loadDirectBlocked();
+
+            const isDirectBlocked = (id) => {
+                const ts = directBlocked.get(id);
+                if (ts === undefined) return false;
+                if (Date.now() - ts < DIRECT_BLOCK_TTL) return true;
+                directBlocked.delete(id);
+                persistDirectBlocked();
+                return false;
+            };
+
+            const blockDirect = (id) => {
+                directBlocked.set(id, Date.now());
+                persistDirectBlocked();
+            };
+
+            // 节点请求超时兜底：到点未响应直接 abort，按普通失败走后续降级逻辑
+            const fetchWithTimeout = (url, options = {}) => {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), NODE_REQUEST_TIMEOUT);
+                return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timeoutId));
+            };
+
+            // 🔐 0.5.6 认证签名头: 节点配置了 auth 密钥时，按 v2 五段签名规则生成认证三头。
+            // 签名路径 = 代理端实际收到的路径 (# 语法前缀需拼入)；GET 无请求体 → sha256("")
+            const buildSignedHeaders = async (node, apiPath) => {
+                if (!node.auth) return {};
+                const { prefix } = parseNodeDomain(node.domain);
+                const path = `${prefix}${apiPath}`.replace(/\/{2,}/g, '/');
+                return await KisamaCrypto.signRequestHeaders('GET', path, node.auth.ecdsa);
+            };
+
+            // 统一节点 API 请求器：只有失败确实发生在「直连那一枪」上时，才熔断直连并改走中转补射一枪。
+            // 旧版把所有 fetch 异常一律当作"直连被浏览器拒绝"，可中转站的 502/500 错误响应不带
+            // Access-Control-Allow-Origin（实测），上游节点宕机在浏览器里就伪装成 CORS 报错，
+            // 于是从没直连过的明文节点也被扣上"直连被拒"并写进熔断名单，日志与名单双双失真。
+            const fetchNodeApi = async (node, apiPath) => {
+                const headers = { ...buildRequestHeaders(node.domain), ...(await buildSignedHeaders(node, apiPath)) };
+                const relayForbidden = isReverseProxied(node.domain);          // 反代站点按策略永不走中转
+                const viaProxy = !relayForbidden && isDirectBlocked(node.id);
+                const url = buildRequestUrl(node.domain, apiPath, viaProxy);
+                const usedRelay = !!activeProxy.value && url.startsWith(`${activeProxy.value}/kisamaproxy/`);
+                try {
+                    return await fetchWithTimeout(url, { headers });
                 } catch (e) {
-                    // 已在走中转还失败，或中转池尚未锁定可用站点：没有第二条路可退，原样抛出
-                    if (viaProxy || !activeProxy.value) throw e;
+                    // 这一枪本就打在中转链路上，或压根没有第二条路（无可用中转 / 策略禁止中转）：
+                    // 原样抛出真实错误，不改口、不污染熔断名单
+                    if (usedRelay || relayForbidden || !activeProxy.value) throw e;
                     console.warn(`[Direct Link] 节点 ${node.name} 直连被浏览器拒绝，已熔断直连并改走中转链路重试`);
-                    directBlocked.add(node.id);
-                    return await fetch(buildRequestUrl(node.domain, apiPath, true), { headers });
+                    blockDirect(node.id);
+                    return await fetchWithTimeout(buildRequestUrl(node.domain, apiPath, true), { headers });
                 }
             };
 
             // 💡 ✨【核心新增：高可用顺序心跳探测器】
-            // 严格按 proxylist.txt 从上到下的行顺序探测，查出第一个可访问的并当场熔断锁定
+            // 严格按 proxylist.txt 从上到下的行顺序定顺位，锁定可用的最高优先中转站。
+            // 探针全部并行发出（不再串行累加超时），顺位仍按名录行序取最先存活的一个。
+            // ⏱ 超时阀值实测标定：中转站多为海外冷连接，冷启动探针 TTFB 实测 2.8~6.3 秒
+            // (其中 TLS 握手就占 2.0~4.4 秒)，旧的 3 秒阀值 6 次里有 3 次会被砍，
+            // 导致完好可用的中转站被整批误判为失联、明文节点被迫回落直连，故放宽到 12 秒。
+            const PROBE_TIMEOUT = 12000;
+
+            const probeProxy = async (cleanProxy) => {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), PROBE_TIMEOUT);
+                try {
+                    // 🩺 【探针直发】：不再只探测中转站首页是否可触达，
+                    // 而是直接经由该中转站转发一次真实 API 请求，
+                    // 只有拿到 2xx 状态码才算真正在线，521 等错误码一律视为失联
+                    // 必须用默认 CORS 模式（去掉 no-cors）才能读到真实状态码；
+                    // no-cors 下响应是 opaque 的，521 也会被吞成“已触达”而误判在线
+                    const res = await fetch(
+                        `${cleanProxy}/kisamaproxy/https://api.cdnjs.com/libraries?limit=1`,
+                        { method: 'GET', signal: controller.signal }
+                    );
+                    if (res.status < 200 || res.status >= 300) {
+                        console.warn(`[HA Failover] 中转站状态码非 2xx [跳过]: ${cleanProxy} (HTTP ${res.status})`);
+                        return false;
+                    }
+                    return true;
+                } catch (e) {
+                    // 旧版把异常整个吞掉只印“失联”，超时/CORS 拦截/DNS 失败看起来一模一样，
+                    // 这里保留具体原因，便于区分是链路慢还是浏览器拒绝
+                    const why = e && e.name === 'AbortError'
+                        ? `探针超时 (${PROBE_TIMEOUT}ms 未应答)`
+                        : `${e && e.name ? e.name : '异常'}: ${e && e.message ? e.message : '请求被拒'}`;
+                    console.warn(`[HA Failover] 中转站探针失败 [跳过]: ${cleanProxy} → ${why}`);
+                    return false;
+                } finally {
+                    clearTimeout(timeoutId);
+                }
+            };
+
             const updateActiveProxy = async () => {
                 if (proxyPool.value.length === 0) {
                     activeProxy.value = '';
                     return;
                 }
 
-                for (const proxy of proxyPool.value) {
-                    try {
-                        const controller = new AbortController();
-                        // 3秒短超时快检测，防止某个死节点挂线导致页面长时间卡顿
-                        const timeoutId = setTimeout(() => controller.abort(), 3000);
-                        
-                        // 🩺 【探针直发】：不再只探测中转站首页是否可触达，
-                        // 而是直接经由该中转站转发一次真实 API 请求，
-                        // 只有拿到 2xx 状态码才算真正在线，521 等错误码一律视为失联
-                        const cleanProxy = proxy.replace(/\/+$/, '');
-                        // 必须用默认 CORS 模式（去掉 no-cors）才能读到真实状态码；
-                        // no-cors 下响应是 opaque 的，521 也会被吞成“已触达”而误判在线
-                        const res = await fetch(
-                            `${cleanProxy}/kisamaproxy/https://api.cdnjs.com/libraries?limit=1`,
-                            { method: 'GET', signal: controller.signal }
-                        );
-                        clearTimeout(timeoutId);
-                        
-                        if (res.status >= 200 && res.status < 300) {
-                            // 🔒【顺序拦截成功】：2xx 才算生还，立刻将其据为己有并退出循环
-                            activeProxy.value = cleanProxy;
-                            console.log('[HA Failover] 集群主备链状态更新，当前锁定首个可用主代理:', activeProxy.value);
-                            return;
-                        }
-                        console.warn(`[HA Failover] 中转站状态码非 2xx [跳过]: ${proxy} (HTTP ${res.status})`);
-                    } catch (e) {
-                        console.warn(`[HA Failover] 顺位中转站失联 [跳过]: ${proxy}`);
-                    }
+                const pool = proxyPool.value.map(proxy => proxy.replace(/\/+$/, ''));
+                const results = await Promise.all(pool.map(proxy => probeProxy(proxy)));
+
+                const aliveIndex = results.findIndex(ok => ok);
+                if (aliveIndex !== -1) {
+                    activeProxy.value = pool[aliveIndex];
+                    console.log('[HA Failover] 集群主备链状态更新，当前锁定顺位最高的可用主代理:', activeProxy.value);
+                    return;
                 }
-                
+
                 // 如果极其不幸，整个 txt 里的所有代理全挂了，清空并打印警报
                 activeProxy.value = '';
-                console.error('[HA Failover] 危险！节点池内所有中转代理全线崩溃失联！');
+                console.error('[HA Failover] 危险！节点池内所有中转代理全线崩溃失联！明文节点将暂停轮询');
             };
 
             // 资产流水深度筛选与四维基准排序
@@ -868,12 +1331,32 @@
                     nodes.value = rawList.map(item => ({
                         id: item.id,
                         name: item.name,
-                        domain: item.domain.replace(/\/+$/, ''), 
-                        status: 'offline', 
-                        countryCode: '', 
+                        domain: item.domain.replace(/\/+$/, ''),
+                        status: 'offline',
+                        countryCode: '',
                         baseData: null,
-                        statusData: null
+                        statusData: null,
+                        // 🔐 0.5.6 协议适配: 可选节点密钥 (tempkey 风格)。
+                        // 配置后该节点走认证+端到端解密链路；未配置保持匿名明文 (新旧代理通用)。
+                        // 支持嵌套 auth 对象与平铺 ecdsa_key/ecies_key 两种写法
+                        auth: item.auth && item.auth.ecdsa && item.auth.ecies
+                            ? { ecdsa: item.auth.ecdsa, ecies: item.auth.ecies }
+                            : (item.ecdsa_key && item.ecies_key
+                                ? { ecdsa: item.ecdsa_key, ecies: item.ecies_key }
+                                : null),
+                        agentVersion: null,      // 代理版本号 (baseinfo version 字段 / x-agent-version 头)
+                        sessionKey: null,        // baseinfo 握手下发的 32 字节会话密钥 (Base64)
+                        handshakePromise: null,  // 防抖的 baseinfo 握手进行中标记
+                        protoNote: ''            // 最近一次协议层异常说明 (UI tooltip 呈现)
                     }));
+
+                    // 已从名录删除的节点不该继续占用持久化熔断名单
+                    const liveIds = new Set(nodes.value.map(n => n.id));
+                    let pruned = false;
+                    for (const id of directBlocked.keys()) {
+                        if (!liveIds.has(id)) { directBlocked.delete(id); pruned = true; }
+                    }
+                    if (pruned) persistDirectBlocked();
 
                     triggerAllImmediatePolls();
                 } catch (e) {
@@ -883,19 +1366,96 @@
 
             const triggerAllImmediatePolls = () => {
                 nodes.value.forEach(node => {
-                    pollBaseInfo(node);
-                    pollStatus(node);
+                    if (node.auth) {
+                        // 🔐 认证节点: status 依赖 baseinfo 握手下发的 session_key，
+                        // 由 ensureHandshake 自动串行完成握手，避免握手/轮询双发
+                        nodeLimiter(() => pollStatus(node));
+                    } else {
+                        nodeLimiter(() => pollBaseInfo(node));
+                        nodeLimiter(() => pollStatus(node));
+                    }
                 });
+            };
+
+            // ========================================================
+            // 🔐 0.5.6 响应协议解码层 (docs/API.MD 第十节判定表 + 第十二节客户端判定规则)
+            // ========================================================
+            const BASE64_CIPHER_RE = /^[A-Za-z0-9+/=\s]{100,}$/;
+
+            const decodeNodeResponse = async (node, apiPath, res) => {
+                const text = (await res.text()).trim();
+                const headerMode = (res.headers.get('x-encrypted') || '').toLowerCase();
+                const isBaseinfo = apiPath.split('?')[0].replace(/\/+$/, '') === '/api/baseinfo';
+
+                // 运行模式 (生产/DEBUG) 无法从浏览器侧判准：老版本 agent 对匿名白名单请求也回 `false`，
+                // 而未配密钥的节点大屏只能发匿名请求 (§10 明确"旧版本 agent 的 false 不可信")。
+                // 这里只按"响应体是否为密文"解码，不再对运行模式作断言。
+                // 中转链路可能剥离上游 x-encrypted 头 (kisamaproxy 仅透传固定 CORS 暴露名单)，
+                // 用密文启发式兜底: 非 JSON 起始 + 高密度 Base64 容器特征 → 视为加密响应
+                const encrypted = headerMode === 'true' ||
+                    (!headerMode && !text.startsWith('{') && !text.startsWith('[') && BASE64_CIPHER_RE.test(text));
+
+                // false/plain/头缺失且非密文形态 → 明文 JSON
+                if (!encrypted) return JSON.parse(text);
+
+                // 🔐 x-encrypted: true → 生产模式已认证加密响应 (§10)
+                if (!node.auth) {
+                    throw new Error('节点已启用加密响应 (0.5.6+)，需在节点配置中提供 auth 密钥 (ecdsa/ecies)');
+                }
+
+                if (isBaseinfo || !KisamaCrypto.versionSupportsAesResponse(node.agentVersion)) {
+                    // §12 规则: baseinfo 恒为 ECIES (密钥分发握手)；旧版 (< 0.5.6) 全端点 ECIES
+                    return JSON.parse(await KisamaCrypto.eciesDecrypt(node.auth.ecies, text));
+                }
+
+                // §12 规则: 版本 ≥ 0.5.6 的其余端点 → session_key AES-256-GCM
+                if (!node.sessionKey) {
+                    throw new Error('代理 ≥ 0.5.6 使用 session_key 加密响应，但本地尚未取得会话密钥 (需先完成 baseinfo 握手)');
+                }
+                try {
+                    return JSON.parse(await KisamaCrypto.aesGcmDecrypt(node.sessionKey, text));
+                } catch (e) {
+                    // §12 兼容性: tempkey 过期会触发 session_key 轮换 → 失效握手缓存，下轮自动重握手；
+                    // 若持续失败则提示版本需成对升级，而非模糊的解密错误
+                    node.sessionKey = null;
+                    node.handshakePromise = null;
+                    throw new Error('session_key 解密失败: 会话密钥已轮换或代理与面板版本未成对升级');
+                }
+            };
+
+            // 🔐 baseinfo 握手 (仅认证节点): 首次认证请求前 / session_key 失效后自动触发。
+            // 直接调用不走限流器——pollStatus 已占用并发名额，嵌套排队会造成调度器死锁
+            const ensureHandshake = (node) => {
+                if (!node.auth) return Promise.resolve();
+                if (!node.handshakePromise && !node.sessionKey) {
+                    node.handshakePromise = pollBaseInfo(node)
+                        .catch(() => null)
+                        .finally(() => { node.handshakePromise = null; });
+                }
+                return node.handshakePromise;
             };
 
             const pollBaseInfo = async (node) => {
                 try {
                     const res = await fetchNodeApi(node, '/api/baseinfo');
                     if (res.ok) {
-                        const json = await res.json();
+                        const json = await decodeNodeResponse(node, '/api/baseinfo', res);
                         if (json && typeof json === 'object' && 'arch' in json) {
                             node.baseData = json;
-                            
+                            node.protoNote = '';
+
+                            // 📋 版本号捕获 (§12 判定规则 #1): JSON version 字段为主，
+                            // x-agent-version 响应头兜底 (部分实现未加入 CORS 暴露名单时读不到)
+                            if (json.version) node.agentVersion = String(json.version);
+                            else {
+                                const hdr = res.headers.get('x-agent-version');
+                                if (hdr) node.agentVersion = hdr;
+                            }
+                            // 🔑 握手产物: 0.5.6+ 其余端点解密所需的会话密钥 (32 字节原始密钥的 Base64)
+                            if (typeof json.session_key === 'string' && json.session_key) {
+                                node.sessionKey = json.session_key;
+                            }
+
                             const ip = json.ipv4;
                             if (ip) {
                                 if (isPrivateIP(ip)) {
@@ -904,58 +1464,79 @@
                                     node.countryCode = flagCache.get(ip);
                                 } else {
                                     node.countryCode = 'checking';
-                                    fetchCountryCode(ip).then(code => {
+                                    geoLimiter(() => fetchCountryCode(ip)).then(code => {
                                         node.countryCode = code;
                                         flagCache.set(ip, code);
                                     });
                                 }
                             } else { node.countryCode = 'UNKNOWN'; }
+                            return json;
                         }
                     }
                 } catch (e) {
-                    console.warn(`[BaseInfo] 节点 ${node.name} 请求受阻.`);
+                    node.protoNote = (e && e.message) ? e.message : String(e);
+                    console.warn(`[BaseInfo] 节点 ${node.name} 请求受阻: ${node.protoNote}`);
                 }
+                return null;
             };
 
             const pollStatus = async (node) => {
                 try {
+                    // 🔐 认证节点先确保握手完成 (session_key 就绪) 再取实时状态
+                    if (node.auth) await ensureHandshake(node);
                     const res = await fetchNodeApi(node, '/api/status');
                     if (res.ok) {
-                        const json = await res.json();
+                        const json = await decodeNodeResponse(node, '/api/status', res);
                         if (json && typeof json === 'object' && 'cpu' in json) {
                             node.statusData = json;
-                            
+                            node.protoNote = '';
+
                             // 💡 ✨【核心修复点】：联动探测熔断机制
                             // 如果节点刚才处于离线失联状态 (OFF)，或者它的 baseData 至今为空（比如刚上线没国旗）
                             // 立刻、马上在后台帮它插播触发一次 pollBaseInfo，无感抹平 5 分钟的定时器时差！
-                            if (node.status === 'offline' || !node.baseData) {
-                                pollBaseInfo(node);
+                            // (认证节点的 baseinfo 已由握手覆盖，无需重复触发)
+                            if (!node.auth && (node.status === 'offline' || !node.baseData)) {
+                                nodeLimiter(() => pollBaseInfo(node));
                             }
-                            
-                            node.status = 'online'; 
+
+                            node.status = 'online';
                             return;
                         }
+                    } else if (res.status === 401 || res.status === 403) {
+                        node.protoNote = `HTTP ${res.status}: 节点拒绝签名 (ECDSA 密钥无效或时钟偏差过大)`;
                     }
                     node.status = 'offline';
                 } catch (e) {
                     node.status = 'offline';
+                    if (e && e.message) {
+                        node.protoNote = e.message;
+                        console.warn(`[Status] 节点 ${node.name} 协议处理失败: ${e.message}`);
+                    }
                 }
             };
 
             const startDaemonTimers = () => {
-                // 每 30 秒全量并发刷新主机实时动态指标
-                setInterval(() => { nodes.value.forEach(n => pollStatus(n)); }, 30000);   
-                // 每 5 分钟全量并发刷新资产硬件静态环境
-                setInterval(() => { nodes.value.forEach(n => pollBaseInfo(n)); }, 300000); 
+                // 💡 ✨【有限并发轮询】：全量目标经调度器排队轮流补位发起，上一轮尚未排空则跳过本轮，防止慢轮次请求堆积
+                const runRound = (poller) => Promise.all(nodes.value.map(node => nodeLimiter(() => poller(node))));
+                let statusRoundBusy = false;
+                let baseRoundBusy = false;
+                // 每 30 秒刷新主机实时动态指标
+                setInterval(() => {
+                    if (statusRoundBusy || nodes.value.length === 0) return;
+                    statusRoundBusy = true;
+                    runRound(pollStatus).finally(() => { statusRoundBusy = false; });
+                }, 30000);
+                // 每 5 分钟刷新资产硬件静态环境
+                setInterval(() => {
+                    if (baseRoundBusy || nodes.value.length === 0) return;
+                    baseRoundBusy = true;
+                    runRound(pollBaseInfo).finally(() => { baseRoundBusy = false; });
+                }, 300000);
                 
                 // 💡 ✨【核心守护】：每 60 秒在后台静默给代理名录重新切脉，确保在首选代理崩流时能秒级顺延
                 setInterval(async () => {
                     await updateActiveProxy();
                 }, 60000);
-
-                // 💡 ✨【直连复测】：每 5 分钟清空一次熔断名单，让被证书失效等安全策略拦截的节点重新尝试直连，
-                // 一旦站长中途修复了证书，即可无感恢复零中转开销的直连通道
-                setInterval(() => { directBlocked.clear(); }, 300000);
             };
 
             const formatBytes = (bytes) => {
@@ -991,6 +1572,19 @@
                 return os.replace(/release/i, '').replace(/linux/i, '').trim();
             };
 
+            // 🔐 版本徽标悬浮说明: 0.5.6 协议自适应策略 + 链路形态 + 协议层异常
+            const versionTitle = (node) => {
+                if (!node.agentVersion) return '未取得代理版本号 (等待节点首次 baseinfo 响应)';
+                const adaptive = KisamaCrypto.versionSupportsAesResponse(node.agentVersion)
+                    ? '≥ 0.5.6: baseinfo=ECIES 握手, 其余端点=AES-256-GCM(session_key)'
+                    : '< 0.5.6: 全端点 ECIES 解密 (旧版协议, 天然兼容)';
+                const link = node.auth
+                    ? ' | 🔐 已配置节点密钥: ECDSA 签名 + 端到端解密链路'
+                    : ' | 匿名明文链路 (未配置节点密钥)';
+                const note = node.protoNote ? ` | ⚠️ ${node.protoNote}` : '';
+                return `代理版本 ${node.agentVersion} — ${adaptive}${link}${note}`;
+            };
+
             onMounted(async () => {
                 // 1. 率先拉取中转池原始行文本名录
                 await fetchProxyList();
@@ -1005,7 +1599,7 @@
             return {
                 viewMode, statusFilter, sortBy, filteredAndSortedNodes, nodes, onlineCount, activeProxy,
                 totalSpeedDown, totalSpeedUp, totalTrafficDown, totalTrafficUp,
-                formatBytes, formatSpeed, formatUptime, getShortOs, getBarColorClass
+                formatBytes, formatSpeed, formatUptime, getShortOs, getBarColorClass, versionTitle
             };
         }
     }).mount('#app');
