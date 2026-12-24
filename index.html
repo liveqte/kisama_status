@@ -5,12 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kisama Server Status - 全局服务器状态监控看板</title>
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
     <style>
         /* ========================================================
            🎯 KISAMA 专属：高级极简暖纸科技主题 (背景高反差渐变/暖色纸张外壳)
            ======================================================== */
         :root {
-            color-scheme: light !important;
+            color-scheme: light;
             --primary: #3b82f6;
             --success: #10b981;
             --danger: #ef4444;
@@ -21,6 +22,9 @@
             --panel-bg: #fdfaf2;       /* 发黄的高级书籍/纸张底色 */
             --card-sub-bg: #f5f0e1;    /* 纸张内嵌块/列头色 */
             --border: #e6dfd1;         /* 暖纸色复古低饱和边框 */
+            --gauge-track: #eee7d8;    /* 环形仪表底环轨道 */
+            --shadow-soft: 0 4px 10px -2px rgba(15, 23, 42, 0.05), 0 2px 4px -2px rgba(15, 23, 42, 0.04);
+            --font-mono: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'Courier New', monospace;  /* 锐利等宽栈 (裸 monospace 在 Windows 回退 Courier New, 渲染发虚) */
         }
 
         * {
@@ -32,7 +36,7 @@
         body {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
             /* 高对比度立体金属性质的深浅银灰微渐变底色，将纸张容器完美向前推 */
-            background: linear-gradient(135deg, #b8c6db 0%, #f5f7fa 100%) !important;
+            background: linear-gradient(135deg, #b8c6db 0%, #f5f7fa 100%);
             min-height: 100vh;
             color: var(--text-dark);
             padding: 24px;
@@ -40,11 +44,11 @@
         }
 
         .clean-panel {
-            background: var(--panel-bg) !important;
-            border: 1px solid var(--border) !important;
-            border-radius: 12px !important;
-            box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.04), 0 2px 4px -2px rgba(15, 23, 42, 0.04) !important;
-            transition: all 0.2s ease;
+            background: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            box-shadow: var(--shadow-soft);
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
         }
 
         .container {
@@ -55,9 +59,34 @@
             gap: 20px;
         }
 
-        /* 顶部标题工具栏 */
+        /* ---------- Lucide 线性图标基线 (svg 替换后沿用同类名; <i> 内 emoji 为 CDN 失败兜底) ---------- */
+        i[data-lucide] {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-style: normal;
+            font-size: 12px;
+            line-height: 1;
+        }
+
+        .ic, .ic-lg, .ic-xs {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: none;
+            vertical-align: -2px;
+        }
+
+        .ic { width: 14px; height: 14px; }
+        .ic-lg { width: 20px; height: 20px; }
+        .ic-xs { width: 12px; height: 12px; vertical-align: -1px; }
+        .ic-down { color: var(--primary); }
+        .ic-up { color: var(--success); }
+        .ic-ok { color: var(--success); }
+
+        /* ---------- 顶部标题工具栏 ---------- */
         .header {
-            padding: 14px 20px;
+            padding: 16px 22px;
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -65,21 +94,68 @@
             gap: 16px;
         }
 
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+        }
+
+        .brand-ic {
+            width: 42px;
+            height: 42px;
+            flex: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            color: var(--primary);
+            background: rgba(59, 130, 246, 0.1);
+            border: 1px solid rgba(59, 130, 246, 0.22);
+        }
+
         .header h1 {
-            font-size: 1.25rem;
+            font-size: 1.2rem;
             font-weight: 700;
             color: var(--text-dark);
             letter-spacing: -0.02em;
         }
 
+        .brand-sub {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            margin-top: 3px;
+        }
+
+        .header-controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .proxy-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.74rem;
+            font-weight: 700;
+            font-family: var(--font-mono);
+            color: #065f46;
+            background: #ecfdf5;
+            border: 1px solid #a7f3d0;
+            padding: 5px 11px;
+            border-radius: 999px;
+        }
+
         .select-control {
-            padding: 6px 12px;
+            padding: 7px 13px;
             font-size: 0.8rem;
             font-weight: 600;
             color: var(--text-muted);
             background: var(--panel-bg);
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: 999px;
             outline: none;
             cursor: pointer;
             transition: border-color 0.15s;
@@ -88,56 +164,74 @@
             border-color: var(--primary);
         }
 
-        /* 顶部汇总大面板看板 */
+        /* ---------- 汇总统计卡 (图标块 + 大数值) ---------- */
         .dashboard-summary {
             padding: 16px 20px;
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 16px;
+            gap: 14px;
         }
 
         .summary-card {
+            display: flex;
+            align-items: center;
+            gap: 12px;
             background: var(--card-sub-bg);
             border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 14px;
+            border-radius: 12px;
+            padding: 12px 14px;
+        }
+
+        .sum-ic {
+            width: 38px;
+            height: 38px;
+            flex: none;
             display: flex;
-            flex-direction: column;
-            gap: 4px;
+            align-items: center;
+            justify-content: center;
+            border-radius: 10px;
+            background: var(--panel-bg);
+            border: 1px solid var(--border);
+            color: var(--primary);
         }
 
         .summary-card .title {
-            font-size: 0.8rem;
+            font-size: 0.72rem;
             font-weight: 600;
             color: var(--text-muted);
+            margin-top: 2px;
         }
 
         .summary-card .value {
-            font-size: 1.4rem;
+            font-size: 1.3rem;
             font-weight: 700;
             color: var(--text-dark);
-            font-family: monospace, sans-serif;
+            font-family: var(--font-mono);
+            line-height: 1.15;
         }
 
-        /* 工具分段布局切换器 */
+        /* 工具分段布局切换器 (胶囊化) */
         .segmented-control {
             display: flex;
             background: var(--card-sub-bg);
             border: 1px solid var(--border);
-            padding: 2px;
-            border-radius: 8px;
+            padding: 3px;
+            border-radius: 999px;
             gap: 2px;
         }
 
         .segmented-control button {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
             border: none;
             background: transparent;
-            padding: 6px 12px;
+            padding: 6px 14px;
             font-size: 0.78rem;
             font-weight: 600;
             color: var(--text-muted);
             cursor: pointer;
-            border-radius: 6px;
+            border-radius: 999px;
             transition: all 0.15s;
         }
 
@@ -160,13 +254,15 @@
             flex-direction: column;
             gap: 14px;
         }
+        .node-card.offline { opacity: 0.78; }
 
         .card-header {
             display: flex;
             justify-content: space-between;
-            align-items: flex-start;
+            align-items: center;
+            gap: 10px;
             border-bottom: 1px solid var(--border);
-            padding-bottom: 10px;
+            padding-bottom: 12px;
         }
 
         .node-title-group {
@@ -195,7 +291,7 @@
 
         .node-domain {
             font-size: 0.75rem;
-            font-family: monospace;
+            font-family: var(--font-mono);
             color: var(--primary);
             background: rgba(59, 130, 246, 0.08);
             border: 1px solid rgba(59, 130, 246, 0.2);
@@ -230,20 +326,21 @@
             display: inline-flex;
             align-items: center;
             gap: 5px;
-            padding: 2px 8px;
-            border-radius: 4px;
+            padding: 3px 10px;
+            border-radius: 999px;
             font-size: 0.7rem;
             font-weight: 700;
+            flex: none;
         }
         .status-chip.online {
-            background: #ecfdf5 !important;
-            color: #065f46 !important;
-            border: 1px solid #a7f3d0 !important;
+            background: #ecfdf5;
+            color: #065f46;
+            border: 1px solid #a7f3d0;
         }
         .status-chip.offline {
-            background: #fef2f2 !important;
-            color: #991b1b !important;
-            border: 1px solid #fecaca !important;
+            background: #fef2f2;
+            color: #991b1b;
+            border: 1px solid #fecaca;
         }
 
         /* 代理版本徽标 (0.5.6 协议自适应标识) */
@@ -251,7 +348,7 @@
             display: inline-block;
             font-size: 0.66rem;
             font-weight: 700;
-            font-family: monospace;
+            font-family: var(--font-mono);
             color: var(--text-muted);
             background: var(--card-sub-bg);
             border: 1px solid var(--border);
@@ -277,27 +374,87 @@
             100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
         }
 
-        /* 进度条硬件测量组 */
-        .metric-section {
+        /* ---------- 环形仪表组 (CPU / RAM / Disk, 与进度条同阈值同色系) ---------- */
+        .gauges {
             display: flex;
-            flex-direction: column;
+            justify-content: space-between;
             gap: 8px;
         }
 
-        .metric-row {
+        .gauge {
+            flex: 1;
+            min-width: 0;
             display: flex;
             flex-direction: column;
-            gap: 3px;
+            align-items: center;
+            gap: 6px;
         }
 
-        .metric-label-group {
+        .gauge-ring {
+            position: relative;
+            width: 84px;
+            height: 84px;
+        }
+
+        .gauge-svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .gauge-track {
+            fill: none;
+            stroke: var(--gauge-track);
+            stroke-width: 8;
+        }
+
+        .gauge-fill {
+            fill: none;
+            stroke-width: 8;
+            stroke-linecap: round;
+            transition: stroke-dasharray 0.4s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.3s ease;
+        }
+
+        .ring-green { stroke: var(--success); }
+        .ring-blue { stroke: var(--primary); }
+        .ring-red { stroke: var(--danger); }
+
+        .gauge-center {
+            position: absolute;
+            inset: 0;
             display: flex;
-            justify-content: space-between;
-            font-size: 0.78rem;
-            font-weight: 600;
-            color: #475569;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1px;
         }
 
+        .gauge-center b {
+            font-size: 0.86rem;
+            font-weight: 700;
+            font-family: var(--font-mono);
+            color: var(--text-dark);
+        }
+
+        .gauge-center span {
+            font-size: 0.64rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            letter-spacing: 0.05em;
+        }
+
+        .gauge-sub {
+            font-style: normal;
+            font-size: 0.68rem;
+            font-family: var(--font-mono);
+            color: var(--text-muted);
+            max-width: 100%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* ---------- 进度条 (表格视图专用) ---------- */
         .progress-bar-bg {
             width: 100%;
             height: 6px;
@@ -312,46 +469,98 @@
             transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.3s ease;
         }
 
-        .fill-green { background: #10b981 !important; }
-        .fill-blue  { background: #3b82f6 !important; }
-        .fill-red   { background: #ef4444 !important; }
+        .fill-green { background: #10b981; }
+        .fill-blue  { background: #3b82f6; }
+        .fill-red   { background: #ef4444; }
 
-        /* 流量与速率面板 */
+        /* ---------- 流量与速率面板 (中缝分隔线镜像对称) ---------- */
         .network-io-block {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            gap: 12px;
             background: var(--card-sub-bg);
-            border-radius: 8px;
-            padding: 8px 12px;
+            border-radius: 10px;
+            padding: 10px 4px;
             border: 1px solid var(--border);
         }
 
         .network-column {
             display: flex;
             flex-direction: column;
-            gap: 2px;
-            font-size: 0.75rem;
-            color: #475569;
+            gap: 4px;
+            min-width: 0;
+            padding: 2px 12px 2px 14px;
+        }
+
+        .network-column + .network-column {
+            border-left: 1px solid var(--border);
         }
 
         .network-column .io-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.7rem;
             font-weight: 700;
             color: var(--text-dark);
-            margin-bottom: 2px;
         }
 
-        .network-column span {
-            font-family: monospace;
+        .network-column .io-speed {
+            font-size: 1rem;
+            font-weight: 700;
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            color: var(--text-dark);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
+        .network-column .io-total {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* ---------- 卡片元信息胶囊行 (强制单行, 长胶囊收缩省略) ---------- */
         .card-meta-footer {
             display: flex;
             justify-content: space-between;
-            font-size: 0.72rem;
-            color: #64748b;
-            border-top: 1px solid var(--border);
-            padding-top: 8px;
+            gap: 8px;
+            flex-wrap: nowrap;
+        }
+
+        .meta-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            background: var(--card-sub-bg);
+            border: 1px solid var(--border);
+            padding: 4px 10px;
+            border-radius: 999px;
+            min-width: 0;
+            max-width: 100%;
+            white-space: nowrap;
+        }
+
+        /* 长内容单行省略 (完整值在胶囊 title 悬浮提示中) */
+        .meta-pill .meta-text {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .meta-pill .version-chip {
+            background: transparent;
+            border: none;
+            padding: 0;
+            max-width: 120px;
         }
 
         /* ========================================================
@@ -371,25 +580,57 @@
         }
 
         .node-table th {
-            background: var(--card-sub-bg) !important;
-            padding: 10px 14px;
+            background: var(--card-sub-bg);
+            padding: 11px 14px;
             font-weight: 600;
-            color: #64748b !important;
-            border-bottom: 1px solid var(--border) !important;
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
         }
 
         .node-table td {
             padding: 10px 14px;
-            border-bottom: 1px solid var(--border) !important;
-            color: var(--text-dark) !important;
+            border-bottom: 1px solid var(--border);
+            color: var(--text-dark);
             vertical-align: middle;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
 
+        .node-table tbody tr:last-child td { border-bottom: none; }
+
         .node-table-row:hover {
-            background: var(--card-sub-bg) !important;
+            background: var(--card-sub-bg);
+        }
+        .node-table-row.offline { opacity: 0.7; }
+
+        .arch-code {
+            font-family: var(--font-mono);
+            font-size: 0.78rem;
+            background: var(--card-sub-bg);
+            padding: 2px 6px;
+            border-radius: 4px;
+            border: 1px solid rgba(0, 0, 0, 0.04);
+        }
+
+        .cell-net, .cell-traffic {
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            line-height: 1.5;
+        }
+
+        .cell-sub {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            margin-top: 3px;
+            text-align: right;
+            font-family: var(--font-mono);
+        }
+
+        .cell-uptime {
+            color: var(--text-muted);
+            font-weight: 500;
         }
 
         .table-progress-box {
@@ -399,17 +640,30 @@
             width: 100%;
         }
         .table-progress-box span {
-            font-family: monospace;
+            font-family: var(--font-mono);
             min-width: 30px;
             text-align: right;
         }
 
         .empty-state {
             text-align: center;
-            padding: 40px;
+            padding: 44px 20px;
             color: var(--text-muted);
             font-weight: 600;
             font-size: 0.85rem;
+        }
+
+        .empty-ic {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 44px;
+            height: 44px;
+            margin: 0 auto 10px;
+            border-radius: 12px;
+            background: var(--card-sub-bg);
+            border: 1px solid var(--border);
+            color: var(--text-muted);
         }
     </style>
 </head>
@@ -417,64 +671,86 @@
 
 <div id="app" class="container">
     
-    <div class="clean-panel header">
-        <h1>🖥️ Kisama Infrastructure Status Board</h1>
-        
-        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-            <span v-if="activeProxy" style="font-size: 0.75rem; font-weight: 700; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 4px 10px; border-radius: 6px; font-family: monospace;">
-                ⚡ 备用链路锁定: {{ activeProxy }}
+    <header class="clean-panel header">
+        <div class="brand">
+            <span class="brand-ic"><i data-lucide="activity" class="ic-lg">🖥️</i></span>
+            <div>
+                <h1>Kisama Infrastructure Status Board</h1>
+                <div class="brand-sub">全局服务器状态监控看板 · 30s 动态轮询 · 5min 资产同步</div>
+            </div>
+        </div>
+
+        <div class="header-controls">
+            <span v-if="activeProxy" class="proxy-badge" title="直连失败后自动熔断切换的高可用中转代理">
+                <i data-lucide="zap" class="ic">⚡</i>备用链路锁定: {{ activeProxy }}
             </span>
 
-            <select v-model="statusFilter" class="select-control">
-                <option value="all">🔍 显示全部主机</option>
-                <option value="online">🟢 仅显示在线 (ON)</option>
-                <option value="offline">🔴 仅显示离线 (OFF)</option>
+            <select v-model="statusFilter" class="select-control" aria-label="节点状态筛选">
+                <option value="all">显示全部主机</option>
+                <option value="online">仅显示在线 (ON)</option>
+                <option value="offline">仅显示离线 (OFF)</option>
             </select>
 
-            <select v-model="sortBy" class="select-control">
-                <option value="name">🔤 按节点名称排序</option>
-                <option value="cpu">⚡ 按 CPU 负载排序</option>
-                <option value="ram">🧠 按内存使用率排序</option>
-                <option value="disk">💾 按磁盘使用率排序</option>
+            <select v-model="sortBy" class="select-control" aria-label="排序方式">
+                <option value="name">按节点名称排序</option>
+                <option value="cpu">按 CPU 负载排序</option>
+                <option value="ram">按内存使用率排序</option>
+                <option value="disk">按磁盘使用率排序</option>
             </select>
 
             <div class="segmented-control">
-                <button :class="{ active: viewMode === 'card' }" @click="viewMode = 'card'">🎴 卡片布局</button>
-                <button :class="{ active: viewMode === 'table' }" @click="viewMode = 'table'">📋 表格明细</button>
+                <button :class="{ active: viewMode === 'card' }" @click="viewMode = 'card'"><i data-lucide="layout-grid" class="ic">🎴</i>卡片</button>
+                <button :class="{ active: viewMode === 'table' }" @click="viewMode = 'table'"><i data-lucide="table" class="ic">📋</i>表格</button>
             </div>
         </div>
-    </div>
+    </header>
 
-    <div class="clean-panel dashboard-summary">
+    <section class="clean-panel dashboard-summary">
         <div class="summary-card">
-            <div class="title">集群总活跃度 (在线率)</div>
-            <div class="value">{{ onlineCount }} / {{ nodes.length }}</div>
+            <span class="sum-ic"><i data-lucide="server" class="ic">🟢</i></span>
+            <div>
+                <div class="value">{{ onlineCount }} / {{ nodes.length }}</div>
+                <div class="title">在线节点 / 总数</div>
+            </div>
         </div>
         <div class="summary-card">
-            <div class="title">实时总瞬时下行网速</div>
-            <div class="value">{{ formatSpeed(totalSpeedDown) }}</div>
+            <span class="sum-ic"><i data-lucide="arrow-down" class="ic">⬇️</i></span>
+            <div>
+                <div class="value">{{ formatSpeed(totalSpeedDown) }}</div>
+                <div class="title">集群总下行速率</div>
+            </div>
         </div>
         <div class="summary-card">
-            <div class="title">实时总瞬时上行网速</div>
-            <div class="value">{{ formatSpeed(totalSpeedUp) }}</div>
+            <span class="sum-ic"><i data-lucide="arrow-up" class="ic">⬆️</i></span>
+            <div>
+                <div class="value">{{ formatSpeed(totalSpeedUp) }}</div>
+                <div class="title">集群总上行速率</div>
+            </div>
         </div>
         <div class="summary-card">
-            <div class="title">集群累计消耗总下行流量</div>
-            <div class="value">{{ formatBytes(totalTrafficDown) }}</div>
+            <span class="sum-ic"><i data-lucide="download" class="ic">📥</i></span>
+            <div>
+                <div class="value">{{ formatBytes(totalTrafficDown) }}</div>
+                <div class="title">集群累计下行流量</div>
+            </div>
         </div>
         <div class="summary-card">
-            <div class="title">集群累计消耗总上行流量</div>
-            <div class="value">{{ formatBytes(totalTrafficUp) }}</div>
+            <span class="sum-ic"><i data-lucide="upload" class="ic">📤</i></span>
+            <div>
+                <div class="value">{{ formatBytes(totalTrafficUp) }}</div>
+                <div class="title">集群累计上行流量</div>
+            </div>
         </div>
-    </div>
+    </section>
 
     <div v-if="filteredAndSortedNodes.length === 0" class="clean-panel empty-state">
-        📦 没有匹配对应筛选条件的主机节点，请先检查发布源配置。
+        <span class="empty-ic"><i data-lucide="package-search" class="ic-lg">📦</i></span>
+        没有匹配对应筛选条件的主机节点，请先检查发布源配置。
     </div>
 
     <div v-if="viewMode === 'card' && filteredAndSortedNodes.length > 0" class="nodes-grid">
-        <div v-for="node in filteredAndSortedNodes" :key="node.id" class="clean-panel node-card">
-            
+        <article v-for="node in filteredAndSortedNodes" :key="node.id" class="clean-panel node-card" :class="node.status">
+
             <div class="card-header">
                 <div class="node-title-group">
                     <div class="node-name-wrapper">
@@ -494,66 +770,83 @@
                 </div>
             </div>
 
-            <div class="metric-section">
-                <div class="metric-row">
-                    <div class="metric-label-group">
-                        <span>CPU 负载 <span v-if="node.status === 'online' && node.baseData">({{ node.baseData.cpu_cores }}核)</span></span>
-                        <span>{{ node.status === 'online' && node.statusData ? node.statusData.cpu.usage.toFixed(1) : '0.0' }}%</span>
+            <div class="gauges">
+                <div class="gauge">
+                    <div class="gauge-ring">
+                        <svg class="gauge-svg" viewBox="0 0 84 84" role="img" aria-label="CPU 使用率环形仪表">
+                            <circle class="gauge-track" cx="42" cy="42" r="34"></circle>
+                            <circle class="gauge-fill" :class="ringColorClass(node.status === 'online' && node.statusData ? node.statusData.cpu.usage : 0)" cx="42" cy="42" r="34" transform="rotate(-90 42 42)" :style="ringStyle(node.status === 'online' && node.statusData ? node.statusData.cpu.usage : 0)"></circle>
+                        </svg>
+                        <div class="gauge-center">
+                            <b>{{ node.status === 'online' && node.statusData ? node.statusData.cpu.usage.toFixed(1) + '%' : '—' }}</b>
+                            <span>CPU</span>
+                        </div>
                     </div>
-                    <div class="progress-bar-bg">
-                        <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? node.statusData.cpu.usage : 0)" :style="{ width: (node.status === 'online' && node.statusData ? node.statusData.cpu.usage : 0) + '%' }"></div>
-                    </div>
+                    <em class="gauge-sub" :title="node.status === 'online' && node.baseData ? node.baseData.cpu_cores + ' 核' : ''">
+                        {{ node.status === 'online' && node.baseData ? node.baseData.cpu_cores + ' 核' : '—' }}
+                    </em>
                 </div>
 
-                <div class="metric-row">
-                    <div class="metric-label-group">
-                        <span>内存占用 (RAM)</span>
-                        <span>
-                            {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.ram.used) : '0 B' }} / 
-                            {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.ram.total) : '0 B' }} 
-                            ({{ node.status === 'online' && node.statusData ? ((node.statusData.ram.used / node.statusData.ram.total) * 100).toFixed(1) : '0.0' }}%)
-                        </span>
+                <div class="gauge">
+                    <div class="gauge-ring">
+                        <svg class="gauge-svg" viewBox="0 0 84 84" role="img" aria-label="内存使用率环形仪表">
+                            <circle class="gauge-track" cx="42" cy="42" r="34"></circle>
+                            <circle class="gauge-fill" :class="ringColorClass(node.status === 'online' && node.statusData ? usagePercent(node.statusData.ram.used, node.statusData.ram.total) : 0)" cx="42" cy="42" r="34" transform="rotate(-90 42 42)" :style="ringStyle(node.status === 'online' && node.statusData ? usagePercent(node.statusData.ram.used, node.statusData.ram.total) : 0)"></circle>
+                        </svg>
+                        <div class="gauge-center">
+                            <b>{{ node.status === 'online' && node.statusData ? usagePercent(node.statusData.ram.used, node.statusData.ram.total).toFixed(1) + '%' : '—' }}</b>
+                            <span>RAM</span>
+                        </div>
                     </div>
-                    <div class="progress-bar-bg">
-                        <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? (node.statusData.ram.used / node.statusData.ram.total * 100) : 0)" :style="{ width: (node.status === 'online' && node.statusData ? (node.statusData.ram.used / node.statusData.ram.total * 100) : 0) + '%' }"></div>
-                    </div>
+                    <em class="gauge-sub" :title="node.status === 'online' && node.statusData ? formatBytes(node.statusData.ram.used) + ' / ' + formatBytes(node.statusData.ram.total) : ''">
+                        {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.ram.used) + ' / ' + formatBytes(node.statusData.ram.total) : '—' }}
+                    </em>
                 </div>
 
-                <div class="metric-row">
-                    <div class="metric-label-group">
-                        <span>磁盘存储 (Disk)</span>
-                        <span>
-                            {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.disk.used) : '0 B' }} / 
-                            {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.disk.total) : '0 B' }} 
-                            ({{ node.status === 'online' && node.statusData ? ((node.statusData.disk.used / node.statusData.disk.total) * 100).toFixed(1) : '0.0' }}%)
-                        </span>
+                <div class="gauge">
+                    <div class="gauge-ring">
+                        <svg class="gauge-svg" viewBox="0 0 84 84" role="img" aria-label="磁盘使用率环形仪表">
+                            <circle class="gauge-track" cx="42" cy="42" r="34"></circle>
+                            <circle class="gauge-fill" :class="ringColorClass(node.status === 'online' && node.statusData ? usagePercent(node.statusData.disk.used, node.statusData.disk.total) : 0)" cx="42" cy="42" r="34" transform="rotate(-90 42 42)" :style="ringStyle(node.status === 'online' && node.statusData ? usagePercent(node.statusData.disk.used, node.statusData.disk.total) : 0)"></circle>
+                        </svg>
+                        <div class="gauge-center">
+                            <b>{{ node.status === 'online' && node.statusData ? usagePercent(node.statusData.disk.used, node.statusData.disk.total).toFixed(1) + '%' : '—' }}</b>
+                            <span>DISK</span>
+                        </div>
                     </div>
-                    <div class="progress-bar-bg">
-                        <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? (node.statusData.disk.used / node.statusData.disk.total * 100) : 0)" :style="{ width: (node.status === 'online' && node.statusData ? (node.statusData.disk.used / node.statusData.disk.total * 100) : 0) + '%' }"></div>
-                    </div>
+                    <em class="gauge-sub" :title="node.status === 'online' && node.statusData ? formatBytes(node.statusData.disk.used) + ' / ' + formatBytes(node.statusData.disk.total) : ''">
+                        {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.disk.used) + ' / ' + formatBytes(node.statusData.disk.total) : '—' }}
+                    </em>
                 </div>
             </div>
 
             <div class="network-io-block">
                 <div class="network-column">
-                    <span class="io-title">📥 DOWN (下载)</span>
-                    <span>速: {{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.down) : '0 B/s' }}</span>
-                    <span>量: {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalDown) : '0 B' }}</span>
+                    <span class="io-title"><i data-lucide="arrow-down" class="ic ic-down">📥</i>下载</span>
+                    <span class="io-speed">{{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.down) : '0 B/s' }}</span>
+                    <span class="io-total">累计 {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalDown) : '0 B' }}</span>
                 </div>
                 <div class="network-column">
-                    <span class="io-title">📤 UP (上传)</span>
-                    <span>速: {{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.up) : '0 B/s' }}</span>
-                    <span>量: {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalUp) : '0 B' }}</span>
+                    <span class="io-title"><i data-lucide="arrow-up" class="ic ic-up">📤</i>上传</span>
+                    <span class="io-speed">{{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.up) : '0 B/s' }}</span>
+                    <span class="io-total">累计 {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalUp) : '0 B' }}</span>
                 </div>
             </div>
 
             <div class="card-meta-footer">
-                <span :title="node.baseData?.os">💿 {{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span>
-                <span :title="versionTitle(node)">🧩 <span class="version-chip">{{ node.agentVersion || '—' }}</span>{{ node.auth ? ' 🔐' : '' }}</span>
-                <span>🕒 {{ node.status === 'online' && node.statusData ? formatUptime(node.statusData.uptime) : '-' }}</span>
+                <span class="meta-pill" :title="node.baseData?.os">
+                    <i data-lucide="monitor" class="ic">💿</i><span class="meta-text">{{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span>
+                </span>
+                <span class="meta-pill" :title="versionTitle(node)">
+                    <i data-lucide="package" class="ic">🧩</i><span class="meta-text"><span class="version-chip">{{ node.agentVersion || '—' }}</span></span>
+                    <i v-if="node.auth" data-lucide="lock" class="ic ic-ok">🔐</i>
+                </span>
+                <span class="meta-pill">
+                    <i data-lucide="clock" class="ic">🕒</i><span class="meta-text">{{ node.status === 'online' && node.statusData ? formatUptime(node.statusData.uptime) : '-' }}</span>
+                </span>
             </div>
 
-        </div>
+        </article>
     </div>
 
     <div v-if="viewMode === 'table' && filteredAndSortedNodes.length > 0" class="clean-panel node-table-wrapper">
@@ -585,7 +878,7 @@
                 </tr>
             </thead>
             <tbody>
-                <tr v-for="node in filteredAndSortedNodes" :key="node.id" class="node-table-row">
+                <tr v-for="node in filteredAndSortedNodes" :key="node.id" class="node-table-row" :class="node.status">
                     <td>
                         <div class="status-chip" :class="node.status" :title="node.protoNote || (node.status === 'offline' ? '节点失联' : '节点在线')">
                             <span class="pulse" :class="node.status"></span>
@@ -604,19 +897,19 @@
                         </div>
                         <!-- <div style="font-size:0.75rem; color:var(--text-muted); margin-left: 26px;" :title="node.domain">{{ node.domain }}</div> -->
                     </td>
-                    
+
                     <td>
                         <span>{{ node.status === 'online' && node.baseData ? getShortOs(node.baseData.os) : '-' }}</span>
                         <div style="margin-top: 3px;">
-                            <span class="version-chip" :title="versionTitle(node)">🧩 {{ node.agentVersion || '—' }}</span><span v-if="node.auth" style="font-size:0.7rem;">🔐</span>
+                            <span class="version-chip" :title="versionTitle(node)"><i data-lucide="package" class="ic ic-xs">🧩</i> {{ node.agentVersion || '—' }}</span><i v-if="node.auth" data-lucide="lock" class="ic ic-xs ic-ok">🔐</i>
                         </div>
                     </td>
                     <td>
-                        <code style="font-family: monospace; font-size: 0.78rem; background: var(--card-sub-bg); padding: 2px 4px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.03);">
+                        <code class="arch-code">
                             {{ node.status === 'online' && node.baseData ? node.baseData.arch : '-' }}
                         </code>
                     </td>
-                    
+
                     <td>
                         <div class="table-progress-box">
                             <div class="progress-bar-bg" style="flex:1;">
@@ -628,34 +921,34 @@
                     <td>
                         <div class="table-progress-box">
                             <div class="progress-bar-bg" style="flex:1;">
-                                <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? (node.statusData.ram.used / node.statusData.ram.total * 100) : 0)" :style="{ width: (node.status === 'online' && node.statusData ? (node.statusData.ram.used / node.statusData.ram.total * 100) : 0) + '%' }"></div>
+                                <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? usagePercent(node.statusData.ram.used, node.statusData.ram.total) : 0)" :style="{ width: (node.status === 'online' && node.statusData ? usagePercent(node.statusData.ram.used, node.statusData.ram.total) : 0) + '%' }"></div>
                             </div>
-                            <span>{{ node.status === 'online' && node.statusData ? (node.statusData.ram.used / node.statusData.ram.total * 100).toFixed(0) : '0' }}%</span>
+                            <span>{{ node.status === 'online' && node.statusData ? usagePercent(node.statusData.ram.used, node.statusData.ram.total).toFixed(0) : '0' }}%</span>
                         </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px; text-align: right; font-family: monospace;">
+                        <div class="cell-sub">
                             {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.ram.used) : '0 B' }} / {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.ram.total) : '0 B' }}
                         </div>
                     </td>
                     <td>
                         <div class="table-progress-box">
                             <div class="progress-bar-bg" style="flex:1;">
-                                <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? (node.statusData.disk.used / node.statusData.disk.total * 100) : 0)" :style="{ width: (node.status === 'online' && node.statusData ? (node.statusData.disk.used / node.statusData.disk.total * 100) : 0) + '%' }"></div>
+                                <div class="progress-bar-fill" :class="getBarColorClass(node.status === 'online' && node.statusData ? usagePercent(node.statusData.disk.used, node.statusData.disk.total) : 0)" :style="{ width: (node.status === 'online' && node.statusData ? usagePercent(node.statusData.disk.used, node.statusData.disk.total) : 0) + '%' }"></div>
                             </div>
-                            <span>{{ node.status === 'online' && node.statusData ? (node.statusData.disk.used / node.statusData.disk.total * 100).toFixed(0) : '0' }}%</span>
+                            <span>{{ node.status === 'online' && node.statusData ? usagePercent(node.statusData.disk.used, node.statusData.disk.total).toFixed(0) : '0' }}%</span>
                         </div>
-                        <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px; text-align: right; font-family: monospace;">
+                        <div class="cell-sub">
                             {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.disk.used) : '0 B' }} / {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.disk.total) : '0 B' }}
                         </div>
                     </td>
-                    <td style="font-family:monospace; font-size:0.8rem; line-height:1.3;">
-                        <div>📥 {{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.down) : '0 B/s' }}</div>
-                        <div>📤 {{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.up) : '0 B/s' }}</div>
+                    <td class="cell-net">
+                        <div><i data-lucide="arrow-down" class="ic ic-xs ic-down">📥</i> {{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.down) : '0 B/s' }}</div>
+                        <div><i data-lucide="arrow-up" class="ic ic-xs ic-up">📤</i> {{ node.status === 'online' && node.statusData ? formatSpeed(node.statusData.network.up) : '0 B/s' }}</div>
                     </td>
-                    <td style="font-family:monospace; font-size:0.8rem; line-height:1.3;">
-                        <div>📥 {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalDown) : '0 B' }}</div>
-                        <div>📤 {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalUp) : '0 B' }}</div>
+                    <td class="cell-traffic">
+                        <div><i data-lucide="arrow-down" class="ic ic-xs ic-down">📥</i> {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalDown) : '0 B' }}</div>
+                        <div><i data-lucide="arrow-up" class="ic ic-xs ic-up">📤</i> {{ node.status === 'online' && node.statusData ? formatBytes(node.statusData.network.totalUp) : '0 B' }}</div>
                     </td>
-                    <td style="color:var(--text-muted); font-weight:500;">
+                    <td class="cell-uptime">
                         {{ node.status === 'online' && node.statusData ? formatUptime(node.statusData.uptime) : '-' }}
                     </td>
                 </tr>
@@ -985,7 +1278,7 @@
 </script>
 
 <script>
-    const { createApp, ref, computed, watch, onMounted } = Vue;
+    const { createApp, ref, computed, watch, onMounted, nextTick } = Vue;
 
     createApp({
         setup() {
@@ -1054,10 +1347,39 @@
             };
 
             const getBarColorClass = (usage) => {
-                if (usage < 40) return 'fill-green';  
-                if (usage < 80) return 'fill-blue';   
-                return 'fill-red';                    
+                if (usage < 40) return 'fill-green';
+                if (usage < 80) return 'fill-blue';
+                return 'fill-red';
             };
+
+            // ========================================================
+            // 🎯 布局 v2: 环形仪表 (卡片视图) — 与进度条同阈值同色系
+            // ========================================================
+            const RING_RADIUS = 34;
+            const RING_CIRC = 2 * Math.PI * RING_RADIUS;
+            const ringColorClass = (usage) => {
+                if (usage < 40) return 'ring-green';
+                if (usage < 80) return 'ring-blue';
+                return 'ring-red';
+            };
+            // 占比钳制到 [0,100] 后换算为 stroke-dasharray (实线段 + 空隙段), total=0 时归零;
+            // 0% 时同时置 opacity:0, 避免圆角线帽在零长度弧上渲染出小圆点
+            const ringStyle = (pct) => {
+                const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+                return {
+                    strokeDasharray: (clamped / 100 * RING_CIRC).toFixed(2) + ' ' + RING_CIRC.toFixed(2),
+                    opacity: clamped > 0 ? 1 : 0
+                };
+            };
+
+            // Lucide 线性图标: 动态渲染出新 DOM 后补一轮替换; CDN 加载失败时 <i> 内 emoji 原样兜底
+            const refreshIcons = () => {
+                if (window.lucide && typeof window.lucide.createIcons === 'function') {
+                    window.lucide.createIcons();
+                }
+            };
+            // 视图切换 / 筛选排序 / 节点清单 / 中转徽标变化都会产生新 DOM, 渲染后补替换图标
+            watch([viewMode, statusFilter, sortBy, () => nodes.value.length, activeProxy], () => nextTick(refreshIcons));
 
             // ========================================================
             // 💡 ✨【全量修复版：自适应协议补全与主备降级重写算法】
@@ -1090,7 +1412,7 @@
             // 说明该站点本身就挂在反向代理后面，网关按此头分发回源
             const isReverseProxied = (nodeDomain) => Object.keys(parseNodeDomain(nodeDomain).targetHeaders).length > 0;
 
-            const buildRequestUrl = (nodeDomain, apiPath, forceProxy = false) => {
+            const buildRequestUrl = (nodeDomain, apiPath, forceProxy = false, relayMode = '') => {
                 const { cleanDomain, prefix } = parseNodeDomain(nodeDomain);
 
                 // 合成绝对标准的直连完整绝对 URL
@@ -1099,6 +1421,7 @@
                 // 0. 🔒【反代节点刚性直连】：带 # 路由头的站点本身就在反代后面，
                 // 套中转只会多一跳拖慢速度，且中转站的 Access-Control-Allow-Headers
                 // 不放行 x-target-host（实测预检直接被拦死），故一律直连、永不走中转。
+                // （节点独立策略 relayMode=force 亦让位于此技术约束——见 fetchNodeApi 选路三态）
                 if (isReverseProxied(nodeDomain)) {
                     return rawFullUrl;
                 }
@@ -1109,13 +1432,25 @@
                     return `${activeProxy.value}/kisamaproxy/${rawFullUrl}`;
                 }
 
+                // 1.5 💡 ✨【按口径必须走中转但顺位主备链失守】：节点策略 force（强制中转）请求，
+                // 以及直连熔断名单命中、正在请求中转补射的 auto 节点，若此刻中转池无可用站点——
+                // 不得悄悄越线回落直连（包括 https 域名亦不例外），
+                // 显式报错置节点失联，下一轮选路时中转恢复即自动回线
+                if (forceProxy) {
+                    throw new Error(relayMode === 'force'
+                        ? '中转池暂无可用站点：节点策略已强制中转(force)，等待中转链路恢复后自动重连'
+                        : '中转池暂无可用站点：该节点直连已被熔断，等待中转链路恢复后自动重连');
+                }
+
                 // 2. 如果检测到目标节点本就是 https:// 加密通道且直连无阻碍，坚决不走中转，刚性直连放行
                 if (cleanDomain.toLowerCase().startsWith('https://')) {
                     return rawFullUrl;
                 }
 
                 // 3. 如果是明文 http:// 节点，且当前顺位主备链已成功锁定了可用的中转站
-                if (activeProxy.value) {
+                // （💡 节点策略 direct（强制直连）例外：策略明令禁用中转，明文也直连到底，
+                //   页面无混合内容压力时直接放行，绝不借道中转）
+                if (activeProxy.value && relayMode !== 'direct') {
                     return `${activeProxy.value}/kisamaproxy/${rawFullUrl}`;
                 }
 
@@ -1124,6 +1459,12 @@
                 // 且一旦放行浏览器就有把站点判为混合内容降级的风险。
                 // 中转池全线失联时，明文节点只能报错等待中转恢复，不得越过混合内容防线直连。
                 if (/^http:\/\//i.test(rawFullUrl) && location.protocol === 'https:') {
+                    // 💡【节点强制直连 vs 浏览器混合内容】：中转已被节点策略禁用，
+                    // 明文直连又被页面安全策略拦死——双端约束下该节点无路可走，
+                    // 报错要说清两头，不泛化成"等待中转恢复"误导站长（该页面本就轮询不了它）
+                    if (relayMode === 'direct') {
+                        throw new Error('节点策略已强制直连(direct)禁用中转，而明文(http://)域名在 HTTPS 页面被混合内容拦截，该节点无法经此页面轮询');
+                    }
                     throw new Error('中转池暂无可用站点：明文(http://)节点在 HTTPS 页面禁止直连，等待中转链路恢复后自动重连');
                 }
 
@@ -1139,6 +1480,7 @@
             // CORS 拦截、节点宕机) 的节点 id 及熔断时刻。浏览器 JS 无法预读别站点的证书，
             // 只能「直连失败一次即记住」；记住后本会话及后续刷新都直接走中转，不再反复撞坏证书刷报错。
             // 每条熔断满 DIRECT_BLOCK_TTL 后自动失效，让站长修好证书的节点重新获得一次直连复测机会。
+            // （仅 auto 节点进名单：direct 节点策略禁用中转、force 恒走中转，名单对二者皆无意义）
             const DIRECT_BLOCK_TTL = 6 * 60 * 60 * 1000;
             const DIRECT_BLOCK_KEY = 'kisama_direct_blocked';
 
@@ -1192,21 +1534,29 @@
                 return await KisamaCrypto.signRequestHeaders('GET', path, node.auth.ecdsa);
             };
 
-            // 统一节点 API 请求器：只有失败确实发生在「直连那一枪」上时，才熔断直连并改走中转补射一枪。
+            // 统一节点 API 请求器（💡 ✨【节点独立中转策略 relayMode 选路三态】）：
+            // ① direct（强制直连，面板显式下发）：中转按节点策略禁用，与反代站点技术约束同列
+            //    relayForbidden——直连一枪打到底，失败按真实失联呈现，不写熔断名单、不改道中转
+            //    （下轮照常直起重试，域名恢复即自动回线）；
+            // ② force（强制中转，面板显式下发）：恒经中转站取数，不必等"直连先失败"才触发；
+            //    中转池失守时由 buildRequestUrl 显式报错置失联，绝不越节点策略偷偷直连；
+            // ③ 缺省（auto/字段缺席 = 跟随全局）：沿用既有口径——明文节点优先中转、https 刚性直连、
+            //    只有失败确实发生在「直连那一枪」上时，才熔断直连并改走中转补射一枪。
             // 旧版把所有 fetch 异常一律当作"直连被浏览器拒绝"，可中转站的 502/500 错误响应不带
             // Access-Control-Allow-Origin（实测），上游节点宕机在浏览器里就伪装成 CORS 报错，
             // 于是从没直连过的明文节点也被扣上"直连被拒"并写进熔断名单，日志与名单双双失真。
             const fetchNodeApi = async (node, apiPath) => {
                 const headers = { ...buildRequestHeaders(node.domain), ...(await buildSignedHeaders(node, apiPath)) };
-                const relayForbidden = isReverseProxied(node.domain);          // 反代站点按策略永不走中转
-                const viaProxy = !relayForbidden && isDirectBlocked(node.id);
-                const url = buildRequestUrl(node.domain, apiPath, viaProxy);
+                const relayForbidden = isReverseProxied(node.domain) || node.relayMode === 'direct';  // 反代=技术约束、direct=节点策略，两者永不走中转
+                const forceRelay = node.relayMode === 'force' && !relayForbidden;                    // 节点策略强制中转（反代冲突时技术约束优先）
+                const viaProxy = forceRelay || (!relayForbidden && isDirectBlocked(node.id));
+                const url = buildRequestUrl(node.domain, apiPath, viaProxy, node.relayMode);
                 const usedRelay = !!activeProxy.value && url.startsWith(`${activeProxy.value}/kisamaproxy/`);
                 try {
                     return await fetchWithTimeout(url, { headers });
                 } catch (e) {
-                    // 这一枪本就打在中转链路上，或压根没有第二条路（无可用中转 / 策略禁止中转）：
-                    // 原样抛出真实错误，不改口、不污染熔断名单
+                    // 这一枪本就打在中转链路上，或压根没有第二条路（无可用中转 / 反代约束 /
+                    // 节点策略 direct 禁用中转）：原样抛出真实错误，不改口、不污染熔断名单
                     if (usedRelay || relayForbidden || !activeProxy.value) throw e;
                     console.warn(`[Direct Link] 节点 ${node.name} 直连被浏览器拒绝，已熔断直连并改走中转链路重试`);
                     blockDirect(node.id);
@@ -1290,13 +1640,13 @@
                         return bCpu - aCpu;
                     }
                     if (sortBy.value === 'ram') {
-                        const aRam = a.status === 'online' && a.statusData ? (a.statusData.ram.used / a.statusData.ram.total) : -1;
-                        const bRam = b.status === 'online' && b.statusData ? (b.statusData.ram.used / b.statusData.ram.total) : -1;
+                        const aRam = a.status === 'online' && a.statusData ? usagePercent(a.statusData.ram.used, a.statusData.ram.total) : -1;
+                        const bRam = b.status === 'online' && b.statusData ? usagePercent(b.statusData.ram.used, b.statusData.ram.total) : -1;
                         return bRam - aRam;
                     }
                     if (sortBy.value === 'disk') {
-                        const aDisk = a.status === 'online' && a.statusData ? (a.statusData.disk.used / a.statusData.disk.total) : -1;
-                        const bDisk = b.status === 'online' && b.statusData ? (b.statusData.disk.used / b.statusData.disk.total) : -1;
+                        const aDisk = a.status === 'online' && a.statusData ? usagePercent(a.statusData.disk.used, a.statusData.disk.total) : -1;
+                        const bDisk = b.status === 'online' && b.statusData ? usagePercent(b.statusData.disk.used, b.statusData.disk.total) : -1;
                         return bDisk - aDisk;
                     }
                     return 0;
@@ -1332,6 +1682,11 @@
                         id: item.id,
                         name: item.name,
                         domain: item.domain.replace(/\/+$/, ''),
+                        // 💡 ✨【节点独立中转策略】：面板发布资产业务时，仅对「网络中转模式」不跟随全局
+                        // (force 强制中转 / direct 强制直连) 的节点显式下发 relayMode；
+                        // auto/缺省节点不带该字段 (= 跟随全局，本页结合中转池与既有规则自行选路)。
+                        // 未知取值一律剔回空串，与"字段缺席即跟随全局"的最小信息契约对齐。
+                        relayMode: (item.relayMode === 'force' || item.relayMode === 'direct') ? item.relayMode : '',
                         status: 'offline',
                         countryCode: '',
                         baseData: null,
@@ -1365,14 +1720,16 @@
             };
 
             const triggerAllImmediatePolls = () => {
+                // 🚀【首轮全量并发】：首批探测不走 nodeLimiter，全部主机、全部端点同一时刻直接发出，
+                // 以最快速度完成首屏数据填充；后续定时轮询与补探仍由 nodeLimiter 限制并发。
                 nodes.value.forEach(node => {
                     if (node.auth) {
                         // 🔐 认证节点: status 依赖 baseinfo 握手下发的 session_key，
                         // 由 ensureHandshake 自动串行完成握手，避免握手/轮询双发
-                        nodeLimiter(() => pollStatus(node));
+                        pollStatus(node);
                     } else {
-                        nodeLimiter(() => pollBaseInfo(node));
-                        nodeLimiter(() => pollStatus(node));
+                        pollBaseInfo(node);
+                        pollStatus(node);
                     }
                 });
             };
@@ -1549,6 +1906,13 @@
                 return parseFloat((value / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
             };
 
+            // 占比计算: total 为 0/非法值时返回 0, 避免 0/0 产生 NaN%
+            const usagePercent = (used, total) => {
+                const u = Number(used), t = Number(total);
+                if (!Number.isFinite(u) || !Number.isFinite(t) || t <= 0) return 0;
+                return u / t * 100;
+            };
+
             const formatSpeed = (bytesPerSec) => {
                 if (bytesPerSec === 0 || !bytesPerSec) return '0 KB/s';
                 const k = 1024;
@@ -1572,9 +1936,16 @@
                 return os.replace(/release/i, '').replace(/linux/i, '').trim();
             };
 
-            // 🔐 版本徽标悬浮说明: 0.5.6 协议自适应策略 + 链路形态 + 协议层异常
+            // 🔐 版本徽标悬浮说明: 0.5.6 协议自适应策略 + 链路形态 + 节点独立中转策略 + 协议层异常
+            // 🧭 relayMode 提示：面板显式下发 force/direct 的节点标注本页选路口径，缺省 auto 不显示
+            const relayModeTitle = (node) => node.relayMode === 'force'
+                ? ' | 🔁 强制中转 (节点独立策略: 恒经中转站)'
+                : node.relayMode === 'direct'
+                    ? ' | ➡️ 强制直连 (节点独立策略: 恒不中转, 直连失败即失联)'
+                    : '';
+
             const versionTitle = (node) => {
-                if (!node.agentVersion) return '未取得代理版本号 (等待节点首次 baseinfo 响应)';
+                if (!node.agentVersion) return '未取得代理版本号 (等待节点首次 baseinfo 响应)' + relayModeTitle(node);
                 const adaptive = KisamaCrypto.versionSupportsAesResponse(node.agentVersion)
                     ? '≥ 0.5.6: baseinfo=ECIES 握手, 其余端点=AES-256-GCM(session_key)'
                     : '< 0.5.6: 全端点 ECIES 解密 (旧版协议, 天然兼容)';
@@ -1582,7 +1953,7 @@
                     ? ' | 🔐 已配置节点密钥: ECDSA 签名 + 端到端解密链路'
                     : ' | 匿名明文链路 (未配置节点密钥)';
                 const note = node.protoNote ? ` | ⚠️ ${node.protoNote}` : '';
-                return `代理版本 ${node.agentVersion} — ${adaptive}${link}${note}`;
+                return `代理版本 ${node.agentVersion} — ${adaptive}${link}${relayModeTitle(node)}${note}`;
             };
 
             onMounted(async () => {
@@ -1594,12 +1965,15 @@
                 fetchNodeList();
                 // 4. 释放后台常驻心跳与轮询线程
                 startDaemonTimers();
+                // 5. 首屏图标替换 (节点清单变化由上方 watch 兜底)
+                nextTick(refreshIcons);
             });
 
             return {
                 viewMode, statusFilter, sortBy, filteredAndSortedNodes, nodes, onlineCount, activeProxy,
                 totalSpeedDown, totalSpeedUp, totalTrafficDown, totalTrafficUp,
-                formatBytes, formatSpeed, formatUptime, getShortOs, getBarColorClass, versionTitle
+                formatBytes, formatSpeed, formatUptime, getShortOs, getBarColorClass, versionTitle, usagePercent,
+                ringColorClass, ringStyle
             };
         }
     }).mount('#app');
