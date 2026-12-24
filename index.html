@@ -525,18 +525,20 @@
             text-overflow: ellipsis;
         }
 
-        /* ---------- 卡片元信息胶囊行 (强制单行, 长胶囊收缩省略) ---------- */
+        /* ---------- 卡片元信息胶囊行 (三列按比例分宽, 长内容各自省略) ---------- */
         .card-meta-footer {
-            display: flex;
-            justify-content: space-between;
+            display: grid;
+            grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr);
             gap: 8px;
-            flex-wrap: nowrap;
         }
 
         .meta-pill {
-            display: inline-flex;
+            display: flex;
             align-items: center;
             gap: 5px;
+            width: 100%;
+            min-width: 0;
+            overflow: hidden;
             font-size: 0.7rem;
             font-weight: 600;
             color: var(--text-muted);
@@ -544,23 +546,28 @@
             border: 1px solid var(--border);
             padding: 4px 10px;
             border-radius: 999px;
-            min-width: 0;
-            max-width: 100%;
             white-space: nowrap;
         }
 
         /* 长内容单行省略 (完整值在胶囊 title 悬浮提示中) */
         .meta-pill .meta-text {
+            flex: 1 1 auto;
             min-width: 0;
             overflow: hidden;
             text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         .meta-pill .version-chip {
+            display: block;
+            width: 100%;
+            max-width: 100%;
             background: transparent;
             border: none;
             padding: 0;
-            max-width: 120px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         /* ========================================================
@@ -841,7 +848,7 @@
                     <i data-lucide="package" class="ic">🧩</i><span class="meta-text"><span class="version-chip">{{ node.agentVersion || '—' }}</span></span>
                     <i v-if="node.auth" data-lucide="lock" class="ic ic-ok">🔐</i>
                 </span>
-                <span class="meta-pill">
+                <span class="meta-pill" :title="node.status === 'online' && node.statusData ? '在线运行时长: ' + formatUptime(node.statusData.uptime) : '在线运行时长'">
                     <i data-lucide="clock" class="ic">🕒</i><span class="meta-text">{{ node.status === 'online' && node.statusData ? formatUptime(node.statusData.uptime) : '-' }}</span>
                 </span>
             </div>
